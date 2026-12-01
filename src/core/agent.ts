@@ -1428,61 +1428,69 @@ export class HarnessSession {
     // Preserve the user's manual agent selection (pinned files) so it is
     // intersected with each stage's role filter. When the user has pinned
     // specific files, only those that also match the stage role are used.
-    const userSelection = this.deps.agentSelection;
-    const userSet = userSelection && userSelection.length > 0
-      ? new Set(userSelection.map((p) => toPosix(p.trim()).replace(/^\.\//, '')))
+    const originalSelection = this.deps.agentSelection;
+    const userSet = originalSelection && originalSelection.length > 0
+      ? new Set(originalSelection.map((p) => toPosix(p.trim()).replace(/^\.\//, '')))
       : undefined;
 
-    for (let i = 0; i < stages.length; i++) {
-      const stage = stages[i];
-      const isLast = i === stages.length - 1;
+    try {
+      for (let i = 0; i < stages.length; i++) {
+        const stage = stages[i];
+        const isLast = i === stages.length - 1;
 
-      // Filter agent files by this stage's role, then intersect with the
-      // user's manual selection if any pinned files exist.
-      const rolePaths = allAgentFiles.files
-        .filter((file) => file.role === stage.role)
-        .map((file) => file.displayPath);
-      const stagePaths = userSet
-        ? rolePaths.filter((p) => userSet.has(toPosix(p.trim()).replace(/^\.\//, '')))
-        : rolePaths;
-      this.setAgentSelection(stagePaths);
+        // Filter agent files by this stage's role, then intersect with the
+        // user's manual selection if any pinned files exist.
+        const rolePaths = allAgentFiles.files
+          .filter((file) => file.role === stage.role)
+          .map((file) => file.displayPath);
+        const stagePaths = userSet
+          ? rolePaths.filter((p) => userSet.has(toPosix(p.trim()).replace(/^\.\//, '')))
+          : rolePaths;
+        this.setAgentSelection(stagePaths);
 
-      // Build the stage prompt: stage-specific instruction prefix + input.
-      const stagePrompt = stage.prompt
-        ? `${stage.prompt}
+        // Build the stage prompt: stage-specific instruction prefix + input.
+        const stagePrompt = stage.prompt
+          ? `${stage.prompt}
 
 User request:
 ${currentPrompt}`
-        : currentPrompt;
+          : currentPrompt;
 
-      const result = await this.runTask(stagePrompt, onEvent, {
-        ...options,
-        // Only pass images on the first stage; later stages get text-only input.
-        images: i === 0 ? options?.images : undefined,
-      });
-      finalResult = result;
-
-      // Stage gating: only proceed to the next stage when the current stage
-      // completed successfully. If the analyzer (or any stage) needs
-      // clarification, was cancelled, or errored, stop the pipeline so the
-      // user can respond before the next agent starts.
-      if (!isLast && result.outcome !== 'complete') {
-        onEvent({
-          type: 'notice',
-          level: 'warn',
-          message: `Stage "${stage.role}" did not complete (${result.outcome}). Stopping the pipeline before the next stage.`,
+        const result = await this.runTask(stagePrompt, onEvent, {
+          ...options,
+          // Only pass images on the first stage; later stages get text-only input.
+          images: i === 0 ? options?.images : undefined,
         });
-        break;
-      }
+        finalResult = result;
 
-      if (!isLast) {
-        // Extract the last assistant message as input to the next stage.
-        const transcript = this.transcript;
-        const lastAssistant = [...transcript]
-          .reverse()
-          .find((m) => m.role === 'assistant' && m.content);
-        currentPrompt = lastAssistant?.content || result.summary || '';
+        // Stage gating: only proceed to the next stage when the current stage
+        // completed successfully. If the analyzer (or any stage) needs
+        // clarification, was cancelled, or errored, stop the pipeline so the
+        // user can respond before the next agent starts.
+        if (!isLast && result.outcome !== 'complete') {
+          onEvent({
+            type: 'notice',
+            level: 'warn',
+            message: `Stage "${stage.role}" did not complete (${result.outcome}). Stopping the pipeline before the next stage.`,
+          });
+          break;
+        }
+
+        if (!isLast) {
+          // Extract the last assistant message as input to the next stage.
+          const transcript = this.transcript;
+          const lastAssistant = [...transcript]
+            .reverse()
+            .find((m) => m.role === 'assistant' && m.content);
+          currentPrompt = lastAssistant?.content || result.summary || '';
+        }
       }
+    } finally {
+      // Restore the user's original agent selection so it is not left narrowed
+      // to the last stage's role-matched files. Otherwise subsequent runs
+      // (or the agent-selection UI) would show fewer agents than the user
+      // originally pinned.
+      this.setAgentSelection(originalSelection);
     }
 
     if (!finalResult) {
