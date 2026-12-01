@@ -364,6 +364,11 @@
           "default": true,
           "markdownDescription": "Always make the `task_list` tool available (regardless of agent.md `tools:` declaration) and instruct the model to maintain a task list for every long-running task. Shown in the panel strip and saved in the chat JSON."
         },
+        "codingHarness.taskList.autoApprove": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Skip the task list approval modal — treat the task list as pre-approved and proceed without asking the user. When false, the user must approve the task list before execution begins."
+        },
         "codingHarness.decomposition.enabled": {
           "type": "boolean",
           "default": false,
