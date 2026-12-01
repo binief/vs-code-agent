@@ -1379,6 +1379,15 @@ export class HarnessSession {
       contextTokens: contextUsage.tokens,
       contextBreakdown: contextUsage.breakdown,
       serverSideCompactionCount: this.serverSideCompactionCount,
+      // Signal that this stage needs user input before the next stage in a
+      // multi-agent pipeline can proceed. Set when task list items exist but
+      // were not approved (user feedback needed).
+      waitingForUserInput:
+        this.deps.config.taskListEnabled &&
+        !this.taskListApproved &&
+        this.taskList?.list().length > 0
+          ? true
+          : undefined,
     };
   }
 
@@ -1464,14 +1473,20 @@ ${currentPrompt}`
         finalResult = result;
 
         // Stage gating: only proceed to the next stage when the current stage
-        // completed successfully. If the analyzer (or any stage) needs
-        // clarification, was cancelled, or errored, stop the pipeline so the
-        // user can respond before the next agent starts.
-        if (!isLast && result.outcome !== 'complete') {
+        // completed successfully and does not need user input. If the
+        // analyzer (or any stage) needs clarification, was cancelled, or
+        // errored, stop the pipeline so the user can respond before the next
+        // agent starts.
+        const needsUserInput =
+          result.waitingForUserInput === true || stage.waitForUserInput === true;
+        if (!isLast && (result.outcome !== 'complete' || needsUserInput)) {
+          const reason = needsUserInput
+            ? 'needs user input before continuing'
+            : `did not complete (${result.outcome})`;
           onEvent({
             type: 'notice',
             level: 'warn',
-            message: `Stage "${stage.role}" did not complete (${result.outcome}). Stopping the pipeline before the next stage.`,
+            message: `Stage "${stage.role}" ${reason}. Stopping the pipeline before the next stage.`,
           });
           break;
         }

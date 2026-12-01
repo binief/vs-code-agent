@@ -281,6 +281,11 @@ export interface AgentStage {
   prompt?: string;
   /** Optional maximum number of steps for this stage. */
   maxSteps?: number;
+  /** When true, the pipeline pauses after this stage and waits for the
+   * user to provide feedback/input before proceeding to the next stage.
+   * Useful when an agent (e.g. analyzer) may need clarification from the
+   * user before the next agent (e.g. implementer) starts. */
+  waitForUserInput?: boolean;
 }
 
 /** Which context sections are appended to the system message. */
@@ -610,6 +615,9 @@ export interface TaskResult {
   contextTokens?: number;
   contextBreakdown?: ContextBreakdown;
   serverSideCompactionCount?: number;
+  /** Set when the stage finished but needs user input (e.g. clarification)
+   * before the next stage in a multi-agent pipeline can proceed. */
+  waitingForUserInput?: boolean;
 }
 
 /* ---------------------------------------------------------------- tools */
