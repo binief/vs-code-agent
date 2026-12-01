@@ -1318,7 +1318,7 @@ export class HarnessController {
         // into the next.
         result = await session.runStages(stageConfig, (event) => {
           this.handleEvent('id' in event ? { ...event, id: `${taskId}:${event.id}` } : event);
-        }, { images });
+        }, { prompt: text, images });
       } else {
         result = await session.runTask(text, (event) => {
           this.handleEvent('id' in event ? { ...event, id: `${taskId}:${event.id}` } : event);

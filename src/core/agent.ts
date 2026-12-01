@@ -53,6 +53,8 @@ import {
 export interface TaskOptions {
   /** Images the user attached to this turn (pasted or dropped into the panel). */
   images?: ImageAttachment[];
+  /** Initial prompt text for the first stage (used by runStages). */
+  prompt?: string;
 }
 
 export interface AgentDeps {
@@ -1407,7 +1409,9 @@ export class HarnessSession {
       };
     }
 
-    let currentPrompt = '';
+    // The user's prompt seeds stage 1; subsequent stages receive the prior
+    // stage's assistant output as their input.
+    let currentPrompt = options?.prompt ?? '';
     let finalResult: TaskResult | undefined;
 
     for (let i = 0; i < stages.length; i++) {
