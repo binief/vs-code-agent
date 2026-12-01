@@ -903,6 +903,7 @@ export class HarnessController {
       subagentsEnabled: c.get<boolean>('subagents.enabled') === true,
       taskListEnabled: c.get<boolean>('taskList.enabled') === true,
       decompositionEnabled: c.get<boolean>('decomposition.enabled') === true,
+      agentStages: c.get('agentStages') ?? DEFAULT_CONFIG.agentStages,
       agentFiles: {
         enabled: Boolean(agentEnabled),
         names: agentNames,
@@ -1309,9 +1310,20 @@ export class HarnessController {
     // follow-ups cannot overwrite earlier bubbles, including after a restart.
     const taskId = this.id();
     try {
-      const result = await session.runTask(text, (event) => {
-        this.handleEvent('id' in event ? { ...event, id: `${taskId}:${event.id}` } : event);
-      }, { images });
+      const stageConfig = session.config.agentStages;
+      let result: Awaited<ReturnType<typeof session.runTask>>;
+      if (stageConfig && stageConfig.length > 0) {
+        // Multi-agent execution flow: run each stage with its own agent.md
+        // files (matched by role front matter). Output of one stage feeds
+        // into the next.
+        result = await session.runStages(stageConfig, (event) => {
+          this.handleEvent('id' in event ? { ...event, id: `${taskId}:${event.id}` } : event);
+        }, { images });
+      } else {
+        result = await session.runTask(text, (event) => {
+          this.handleEvent('id' in event ? { ...event, id: `${taskId}:${event.id}` } : event);
+        }, { images });
+      }
       this.cumulativeUsage = result.usage;
       this.lastTokensPerSecond = result.tokensPerSecond || 0;
       this.state = {

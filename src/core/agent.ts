@@ -6,6 +6,7 @@ import { CheckpointStore, type RevertReport } from './checkpoints';
 import { CompactionCancelled, compactHistory, contextBreakdown, contextBreakdownTotal, estimateMessagesTokens, estimateRequestTokens, estimateTokens } from './compaction';
 import { isRetryableProviderError, retryDelayMs } from './providers/errors';
 import { buildSystemPrompt, summarizeDiagnostics } from './prompt';
+import type { AgentStage } from './types';
 import {
   CONTINUE_AFTER_TRUNCATION,
   CANCELLED_TOOL_RESULT,
@@ -219,6 +220,11 @@ export class HarnessSession {
       this.taskList = new TaskListStore();
     }
     this.taskList.restore(items);
+  }
+
+  /** The active harness configuration. */
+  get config(): HarnessConfig {
+    return this.deps.config;
   }
 
   /** Whether the task list has been approved by the user this task run. */
@@ -1361,6 +1367,98 @@ export class HarnessSession {
       contextBreakdown: contextUsage.breakdown,
       serverSideCompactionCount: this.serverSideCompactionCount,
     };
+  }
+
+  /**
+   * Multi-agent execution flow: runs the agent loop once per stage, with each
+   * stage using only the agent.md files whose front matter `role` matches the
+   * stage's `role`. The output of one stage becomes the input of the next.
+   *
+   * Stages run in order. The final stage's result is returned.
+   */
+  async runStages(
+    stages: readonly AgentStage[],
+    onEvent: (event: HarnessEvent) => void,
+    options?: TaskOptions,
+  ): Promise<TaskResult> {
+    // Discover all agent files once so we can filter by role per stage.
+    const host = this.deps.host;
+    let allAgentFiles: ReturnType<typeof discoverAgentFiles>;
+    try {
+      allAgentFiles = discoverAgentFiles({
+        root: host.workspaceRoot,
+        config: this.deps.config.agentFiles,
+        focusPaths: [],
+      });
+    } catch (err) {
+      host.log('warn', `agent instruction discovery failed for stages: ${(err as Error).message}`);
+      allAgentFiles = {
+        enabled: this.deps.config.agentFiles.enabled,
+        root: host.workspaceRoot,
+        names: this.deps.config.agentFiles.names,
+        patterns: this.deps.config.agentFiles.patterns,
+        scanNested: this.deps.config.agentFiles.scanNested,
+        maxDepth: this.deps.config.agentFiles.maxDepth,
+        includeUser: this.deps.config.agentFiles.includeUser,
+        userPath: this.deps.config.agentFiles.userPath,
+        files: [],
+        skipped: [{ path: '(discovery)', reason: (err as Error).message }],
+        totalBytes: 0,
+      };
+    }
+
+    let currentPrompt = '';
+    let finalResult: TaskResult | undefined;
+
+    for (let i = 0; i < stages.length; i++) {
+      const stage = stages[i];
+      const isLast = i === stages.length - 1;
+
+      // Filter agent files by this stage's role.
+      const rolePaths = allAgentFiles.files
+        .filter((file) => file.role === stage.role)
+        .map((file) => file.displayPath);
+      this.setAgentSelection(rolePaths);
+
+      // Reset per-stage approval state so each stage is approved independently.
+      // Keep the task list alive so items can carry across stages.
+      this.taskListApproved = false;
+      this.taskListApprovedSnapshot = undefined;
+      const pendingApproval = this.taskListApprovalResolve;
+      if (pendingApproval) {
+        this.taskListApprovalResolve = undefined;
+        pendingApproval('reject');
+      }
+
+      // Build the stage prompt: stage-specific instruction prefix + input.
+      const stagePrompt = stage.prompt
+        ? `${stage.prompt}
+
+User request:
+${currentPrompt}`
+        : currentPrompt;
+
+      const result = await this.runTask(stagePrompt, onEvent, {
+        ...options,
+        // Only pass images on the first stage; later stages get text-only input.
+        images: i === 0 ? options?.images : undefined,
+      });
+      finalResult = result;
+
+      if (!isLast) {
+        // Extract the last assistant message as input to the next stage.
+        const transcript = this.transcript;
+        const lastAssistant = [...transcript]
+          .reverse()
+          .find((m) => m.role === 'assistant' && m.content);
+        currentPrompt = lastAssistant?.content || result.summary || '';
+      }
+    }
+
+    if (!finalResult) {
+      throw new Error('No stages were executed.');
+    }
+    return finalResult;
   }
 
   /* ------------------------------------------------------------- internals */
