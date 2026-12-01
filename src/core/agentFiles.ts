@@ -53,6 +53,9 @@ export interface AgentFileInfo {
   toolPolicyError?: string;
   /** `applyTo:` from optional front matter, e.g. `**\/*.ts`. */
   applyTo?: string;
+  /** `role:` from optional front matter, e.g. `analyzer` or `implementer`.
+   *  Used by multi-agent execution flows to route files to specific stages. */
+  role?: string;
 }
 
 export interface AgentFileSkip {
@@ -277,6 +280,7 @@ export function parseAgentFrontMatter(text: string): {
   applyTo?: string;
   tools?: string[];
   toolPolicyError?: string;
+  role?: string;
   body: string;
 } {
   const lines = text.split('\n');
@@ -312,6 +316,7 @@ export function parseAgentFrontMatter(text: string): {
 
   let description: string | undefined;
   let applyTo: string | undefined;
+  let role: string | undefined;
   for (const raw of lines.slice(1, end)) {
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;
@@ -329,9 +334,10 @@ export function parseAgentFrontMatter(text: string): {
     if (!value) continue;
     if (key === 'description') description = value;
     else if (key === 'applyto' || key === 'scope') applyTo = value;
+    else if (key === 'role') role = value;
   }
-  if (!description && !applyTo && tools === undefined && !toolPolicyError) return { body: text };
-  return { description, applyTo, tools, toolPolicyError, body: lines.slice(end + 1).join('\n').replace(/^\n+/, '') };
+  if (!description && !applyTo && tools === undefined && !role && !toolPolicyError) return { body: text };
+  return { description, applyTo, tools, toolPolicyError, role, body: lines.slice(end + 1).join('\n').replace(/^\n+/, '') };
 }
 
 /**
@@ -663,6 +669,7 @@ export function discoverAgentFiles(options: DiscoverAgentFilesOptions): AgentFil
       ...(parsed.tools !== undefined ? { tools: parsed.tools } : {}),
       ...(parsed.toolPolicyError ? { toolPolicyError: parsed.toolPolicyError } : {}),
       ...(parsed.applyTo ? { applyTo: parsed.applyTo } : {}),
+      ...(parsed.role ? { role: parsed.role } : {}),
     });
     result.totalBytes += contentBytes;
     budgetLeft -= contentBytes;

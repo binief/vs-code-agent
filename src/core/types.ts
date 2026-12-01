@@ -270,6 +270,19 @@ export interface AgentFilesConfig {
   extraPaths: string[];
 }
 
+/** One stage in a multi-agent execution flow. Each stage runs the agent
+ * loop with only the agent.md files whose front matter `role` matches
+ * this stage's `role`. */
+export interface AgentStage {
+  /** Role name that matches the `role:` front matter in agent.md files. */
+  role: string;
+  /** Optional prompt override for this stage. When omitted, the user's
+   * original prompt (or the previous stage's output) is used as-is. */
+  prompt?: string;
+  /** Optional maximum number of steps for this stage. */
+  maxSteps?: number;
+}
+
 /** Which context sections are appended to the system message. */
 export interface ContextConfig {
   /** OS, shell, runtime, editor version, time, git state. */
@@ -335,6 +348,13 @@ export interface HarnessConfig {
    * model works through in order. */
   decompositionEnabled: boolean;
 
+  /** Multi-agent execution flow: an ordered list of stages. Each stage runs
+   * the agent loop with only the agent.md files whose front matter `role`
+   * matches the stage's `role`. The output of one stage becomes the input
+   * of the next. When empty or omitted, a single-stage run uses all agent
+   * files (existing behaviour). */
+  agentStages: AgentStage[];
+
   /** Per-tool execution timeout in milliseconds. Applied in
    * HarnessSession.executeToolCall around tool.run(). 0 disables the timeout. */
   toolTimeoutMs: number;
@@ -368,6 +388,7 @@ export const DEFAULT_CONFIG: HarnessConfig = {
   subagentsEnabled: false,
   taskListEnabled: true,
   decompositionEnabled: false,
+  agentStages: [],
   toolTimeoutMs: 30_000,
   agentFiles: {
     enabled: true,
