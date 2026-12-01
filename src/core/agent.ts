@@ -977,22 +977,32 @@ export class HarnessSession {
           !this.taskListApproved &&
           this.taskList?.list().length > 0
         ) {
-          const decision = await this.waitForTaskListApproval(
-            this.taskList.list(),
-          );
-          if (decision === 'reject') {
-            this.taskList?.clear();
-            onEvent({ type: 'task-list', items: [] });
-            outcome = 'cancelled';
-            break;
+          if (this.deps.config.taskListAutoApprove) {
+            // Auto-approve without showing the modal — task list is
+            // treated as pre-approved.
+            this.taskListApproved = true;
+            this.taskListApprovedSnapshot = [
+              ...(this.taskList?.list() ?? []),
+            ];
+            onEvent({ type: 'task-list', items: this.taskList.list() });
+          } else {
+            const decision = await this.waitForTaskListApproval(
+              this.taskList.list(),
+            );
+            if (decision === 'reject') {
+              this.taskList?.clear();
+              onEvent({ type: 'task-list', items: [] });
+              outcome = 'cancelled';
+              break;
+            }
+            if (decision === 'edit') {
+              // Items were updated by respondToTaskListApproval; re-enter
+              // the checkpoint so the user can re-approve.
+              continue;
+            }
+            this.taskListApproved = true;
+            this.taskListApprovedSnapshot = [...(this.taskList?.list() ?? [])];
           }
-          if (decision === 'edit') {
-            // Items were updated by respondToTaskListApproval; re-enter
-            // the checkpoint so the user can re-approve.
-            continue;
-          }
-          this.taskListApproved = true;
-          this.taskListApprovedSnapshot = [...(this.taskList?.list() ?? [])];
         }
         steps = step;
         onEvent({ type: 'step', index: step, maxSteps: 0 });
@@ -1424,16 +1434,6 @@ export class HarnessSession {
         .map((file) => file.displayPath);
       this.setAgentSelection(rolePaths);
 
-      // Reset per-stage approval state so each stage is approved independently.
-      // Keep the task list alive so items can carry across stages.
-      this.taskListApproved = false;
-      this.taskListApprovedSnapshot = undefined;
-      const pendingApproval = this.taskListApprovalResolve;
-      if (pendingApproval) {
-        this.taskListApprovalResolve = undefined;
-        pendingApproval('reject');
-      }
-
       // Build the stage prompt: stage-specific instruction prefix + input.
       const stagePrompt = stage.prompt
         ? `${stage.prompt}
@@ -1448,6 +1448,19 @@ ${currentPrompt}`
         images: i === 0 ? options?.images : undefined,
       });
       finalResult = result;
+
+      // Stage gating: only proceed to the next stage when the current stage
+      // completed successfully. If the analyzer (or any stage) needs
+      // clarification, was cancelled, or errored, stop the pipeline so the
+      // user can respond before the next agent starts.
+      if (!isLast && result.outcome !== 'complete') {
+        onEvent({
+          type: 'notice',
+          level: 'warn',
+          message: `Stage "${stage.role}" did not complete (${result.outcome}). Stopping the pipeline before the next stage.`,
+        });
+        break;
+      }
 
       if (!isLast) {
         // Extract the last assistant message as input to the next stage.

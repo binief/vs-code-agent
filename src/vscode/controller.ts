@@ -902,6 +902,7 @@ export class HarnessController {
       textToolMode: c.get('textToolMode'),
       subagentsEnabled: c.get<boolean>('subagents.enabled') === true,
       taskListEnabled: c.get<boolean>('taskList.enabled') === true,
+      taskListAutoApprove: c.get<boolean>('taskList.autoApprove') === true,
       decompositionEnabled: c.get<boolean>('decomposition.enabled') === true,
       agentStages: c.get('agentStages') ?? DEFAULT_CONFIG.agentStages,
       agentFiles: {

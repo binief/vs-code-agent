@@ -340,6 +340,9 @@ export interface HarnessConfig {
    * `tools:` declaration) and the model is instructed to maintain a task list
    * for every long-running task. Shown in the panel strip and saved in chat JSON. */
   taskListEnabled: boolean;
+  /** When true, task list approval is skipped — the list is treated as
+   * pre-approved and the agent proceeds without showing the approval modal. */
+  taskListAutoApprove: boolean;
   /** When true, the harness splits prompt-relevant source files into
    * context-sized task slices (groups of files) so large projects can be
    * worked on one slice at a time without losing context. Only files
@@ -387,6 +390,7 @@ export const DEFAULT_CONFIG: HarnessConfig = {
   textToolMode: false,
   subagentsEnabled: false,
   taskListEnabled: true,
+  taskListAutoApprove: false,
   decompositionEnabled: false,
   agentStages: [],
   toolTimeoutMs: 30_000,
