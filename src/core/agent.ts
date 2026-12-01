@@ -439,12 +439,8 @@ export class HarnessSession {
       this.taskList = new TaskListStore();
     }
 
-    // If the task list was already approved, clear approval since we're
-    // adding new tasks — the user should re-approve the updated list.
-    if (this.taskListApproved) {
-      this.taskListApproved = false;
-      this.taskListApprovedSnapshot = undefined;
-    }
+    // Task list approval is one-time per session: adding new slices does not
+    // require re-approval once the user has already approved.
 
     // Create task_list items for each slice.
     for (let i = 0; i < slices.length; i += 1) {
@@ -524,12 +520,8 @@ export class HarnessSession {
 
       if (!Array.isArray(items)) return;
 
-      // If the task list was already approved, clear approval since we're
-      // adding new tasks — the user should re-approve the updated list.
-      if (this.taskListApproved) {
-        this.taskListApproved = false;
-        this.taskListApprovedSnapshot = undefined;
-      }
+      // Task list approval is one-time per session: adding new tasks does not
+      // require re-approval once the user has already approved.
 
       for (const item of items) {
         if (item && typeof item.title === 'string' && item.title.trim()) {
@@ -1320,10 +1312,9 @@ export class HarnessSession {
       this.busy = false;
       this.controller = undefined;
       // Keep the task list alive after the task ends so /edit_task and
-      // /verify_tasks can still read and modify task items. Only reset
-      // per-run approval state.
+      // /verify_tasks can still read and modify task items. Approval state
+      // persists across the session — it is only reset by reset().
       this.currentOnEvent = undefined;
-      this.taskListApproved = false;
       // If a stream was interrupted before the provider returned, preserve
       // the partial prose that the user already saw for the next follow-up.
       if (this.pendingAssistantText) {
@@ -1623,12 +1614,8 @@ export class HarnessSession {
       if ((call.name === 'task_list' || call.name === 'task_decompose') && this.taskList) {
         onEvent({ type: 'task-list', items: this.taskList.list() });
       }
-      // If task decomposition modified the list after approval, clear approval
-      // so the user re-approves the updated list on the next step.
-      if (call.name === 'task_decompose' && this.taskListApproved) {
-        this.taskListApproved = false;
-        this.taskListApprovedSnapshot = undefined;
-      }
+      // Task list approval is one-time per session: task_decompose modifying
+      // the list does not require re-approval once the user has approved.
     }
   }
 }
