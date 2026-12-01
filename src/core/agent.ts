@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { agentFilesSummary, discoverAgentFiles, selectAgentFiles, type SelectedAgentFiles } from './agentFiles';
+import { toPosix } from './paths';
 import { CheckpointStore, type RevertReport } from './checkpoints';
 import { CompactionCancelled, compactHistory, contextBreakdown, contextBreakdownTotal, estimateMessagesTokens, estimateRequestTokens, estimateTokens } from './compaction';
 import { isRetryableProviderError, retryDelayMs } from './providers/errors';
@@ -1424,15 +1425,27 @@ export class HarnessSession {
     let currentPrompt = options?.prompt ?? '';
     let finalResult: TaskResult | undefined;
 
+    // Preserve the user's manual agent selection (pinned files) so it is
+    // intersected with each stage's role filter. When the user has pinned
+    // specific files, only those that also match the stage role are used.
+    const userSelection = this.deps.agentSelection;
+    const userSet = userSelection && userSelection.length > 0
+      ? new Set(userSelection.map((p) => toPosix(p.trim()).replace(/^\.\//, '')))
+      : undefined;
+
     for (let i = 0; i < stages.length; i++) {
       const stage = stages[i];
       const isLast = i === stages.length - 1;
 
-      // Filter agent files by this stage's role.
+      // Filter agent files by this stage's role, then intersect with the
+      // user's manual selection if any pinned files exist.
       const rolePaths = allAgentFiles.files
         .filter((file) => file.role === stage.role)
         .map((file) => file.displayPath);
-      this.setAgentSelection(rolePaths);
+      const stagePaths = userSet
+        ? rolePaths.filter((p) => userSet.has(toPosix(p.trim()).replace(/^\.\//, '')))
+        : rolePaths;
+      this.setAgentSelection(stagePaths);
 
       // Build the stage prompt: stage-specific instruction prefix + input.
       const stagePrompt = stage.prompt
