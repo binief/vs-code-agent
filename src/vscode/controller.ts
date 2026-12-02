@@ -1257,6 +1257,21 @@ export class HarnessController {
 
   /* --------------------------------------------------------------- tasks */
 
+  /**
+   * Refine a user's initial request into a clear, effective prompt using the
+   * model. Does not start any task — returns refined prompt text only.
+   * When useRepoFiles is true, workspace context is included so the refined
+   * prompt can reference specific files and project details.
+   */
+  async refinePrompt(prompt: string, useRepoFiles: boolean): Promise<string> {
+    await this.whenReady();
+    if (this.state.busy) {
+      throw new Error('Coding Harness is already running a task. Stop it first.');
+    }
+    const session = await this.ensureSession();
+    return session.refinePrompt(prompt, useRepoFiles);
+  }
+
   async run(prompt: string, rawImages?: readonly RawImageInput[]): Promise<void> {
     await this.whenReady();
     if (this.state.busy) {

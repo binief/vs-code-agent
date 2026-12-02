@@ -4,6 +4,7 @@ import { HarnessController } from './vscode/controller';
 import { ApprovalService } from './vscode/host';
 import { Logger } from './vscode/log';
 import { PROPOSAL_SCHEME, ProposalStore } from './vscode/proposals';
+import { RefineView } from './vscode/refineView';
 
 let controller: HarnessController | undefined;
 let approvals: ApprovalService | undefined;
@@ -15,6 +16,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const approvalService = new ApprovalService(log);
   const harnessController = new HarnessController(context, log, approvalService, proposals);
   const chatView = new ChatViewProvider(context.extensionUri, harnessController, log);
+  const refineView = new RefineView(context.extensionUri, harnessController, log);
 
   controller = harnessController;
   approvals = approvalService;
@@ -23,6 +25,7 @@ export function activate(context: vscode.ExtensionContext): void {
     channel,
     proposals,
     chatView,
+    refineView,
     vscode.workspace.registerTextDocumentContentProvider(PROPOSAL_SCHEME, proposals),
     vscode.window.registerWebviewViewProvider(CHAT_VIEW_ID, chatView, {
       webviewOptions: { retainContextWhenHidden: true },
@@ -40,7 +43,7 @@ export function activate(context: vscode.ExtensionContext): void {
   // ApprovalService falls back to a modal dialog.
   approvalService.setBridge((id, request) => chatView.postApproval(id, request));
 
-  registerCommands(context, harnessController, chatView, log, channel);
+  registerCommands(context, harnessController, chatView, refineView, log, channel);
   log.info(`Coding Harness activated (${harnessController.readConfig().provider}/${harnessController.readConfig().model})`);
 }
 
@@ -48,6 +51,7 @@ function registerCommands(
   context: vscode.ExtensionContext,
   controller: HarnessController,
   chatView: ChatViewProvider,
+  refineView: RefineView,
   log: Logger,
   channel: vscode.OutputChannel,
 ): void {
@@ -325,6 +329,10 @@ function registerCommands(
 
     vscode.commands.registerCommand('codingHarness.previewContext', async () => {
       await controller.previewContext();
+    }),
+
+    vscode.commands.registerCommand('codingHarness.refinePrompt', async () => {
+      await refineView.show();
     }),
   );
 }
