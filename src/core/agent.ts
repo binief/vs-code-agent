@@ -1519,10 +1519,22 @@ Guidelines:
     // Preserve the user's manual agent selection (pinned files) so it is
     // intersected with each stage's role filter. When the user has pinned
     // specific files, only those that also match the stage role are used.
+    // The selection is applied to the discovered files BEFORE role filtering
+    // so that only currently selected agent files are ever considered — not
+    // every agent file found in the configured path.
     const originalSelection = this.deps.agentSelection;
     const userSet = originalSelection && originalSelection.length > 0
       ? new Set(originalSelection.map((p) => toPosix(p.trim()).replace(/^\.\//, '')))
       : undefined;
+
+    // Limit the discovered files to the user's current selection. When no
+    // selection is pinned, every discovered file is eligible.
+    const eligibleFiles = userSet
+      ? allAgentFiles.files.filter((f) =>
+          userSet.has(toPosix(f.displayPath).replace(/^\.\//, '')) ||
+          userSet.has(toPosix(f.path).replace(/^\.\//, '')),
+        )
+      : allAgentFiles.files;
 
     try {
       for (let i = 0; i < stages.length; i++) {
@@ -1536,9 +1548,8 @@ Guidelines:
           message: `Agent: ${stage.role} — ${stage.prompt?.split('\n')[0] ?? 'working'}`,
         });
 
-        // Filter agent files by this stage's role, then intersect with the
-        // user's manual selection if any pinned files exist.
-        const rolePaths = allAgentFiles.files
+        // Filter the eligible (user-selected) agent files by this stage's role.
+        const rolePaths = eligibleFiles
           .filter((file) => file.role === stage.role)
           .map((file) => file.displayPath);
         if (rolePaths.length === 0) {
@@ -1548,10 +1559,7 @@ Guidelines:
             message: `No agent files match role "${stage.role}". Stage will run without role-specific instructions.`,
           });
         }
-        const stagePaths = userSet
-          ? rolePaths.filter((p) => userSet.has(toPosix(p.trim()).replace(/^\.\//, '')))
-          : rolePaths;
-        this.setAgentSelection(stagePaths);
+        this.setAgentSelection(rolePaths);
 
         // Reset approval state so each stage gets its own task-list approval
         // gate inside runTask. taskListAutoApprove bypasses this.

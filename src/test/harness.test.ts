@@ -21,6 +21,7 @@ import {
 } from '../core/tools/shellTool';
 import {
   DEFAULT_CONFIG,
+  type AgentStage,
   type ApprovalDecision,
   type ApprovalRequest,
   type ChatRequest,
@@ -695,6 +696,11 @@ class CapturingProvider implements Provider {
     const message = this.requests[index].messages.find((entry) => entry.role === 'system');
     return String(message?.content ?? '');
   }
+
+  userPrompt(index: number): string {
+    const userMessages = this.requests[index].messages.filter((entry) => entry.role === 'user');
+    return String(userMessages[userMessages.length - 1]?.content ?? '');
+  }
 }
 
 test('a pinned agent selection decides which instructions reach the model', async () => {
@@ -732,6 +738,110 @@ test('a pinned agent selection decides which instructions reach the model', asyn
   assert.match(third, /root rules/);
   assert.match(third, /review rules/);
   assert.doesNotMatch(third, /pinned this selection/);
+});
+
+test('runStages considers only currently selected agent files, not every discovered file', async () => {
+  const root = makeTempWorkspace({
+    '.agents/analyzer.md': '---\nrole: analyzer\n---\n# Analyzer\nAnalyze the request.',
+    '.agents/implementer.md': '---\nrole: implementer\n---\n# Implementer\nImplement the code.',
+    '.agents/reviewer.md': '---\nrole: reviewer\n---\n# Reviewer\nReview the output.',
+  });
+  const provider = new CapturingProvider();
+
+  // User selects only analyzer.md and implementer.md — reviewer.md is NOT selected.
+  const session = new HarnessSession({
+    host: new FakeHost(root),
+    config: {
+      ...DEFAULT_CONFIG,
+      provider: 'mock',
+      agentStages: [
+        { role: 'analyzer', prompt: 'Analyze:' },
+        { role: 'implementer', prompt: 'Implement:' },
+        { role: 'reviewer', prompt: 'Review:' },
+      ] as AgentStage[],
+    },
+    provider,
+    agentSelection: ['.agents/analyzer.md', '.agents/implementer.md'],
+  });
+
+  const events: any[] = [];
+  await session.runStages(
+    [
+      { role: 'analyzer', prompt: 'Analyze:' },
+      { role: 'implementer', prompt: 'Implement:' },
+      { role: 'reviewer', prompt: 'Review:' },
+    ] as AgentStage[],
+    (event) => events.push(event),
+    { prompt: 'Build a thing' },
+  );
+
+  // Stage 1 (analyzer): only agents/analyzer.md is selected and matches role.
+  const sys0 = provider.systemPrompt(0);
+  assert.match(sys0, /Analyze the request/, 'analyzer.md instructions reach stage 1');
+  assert.doesNotMatch(sys0, /Implement the code/, 'implementer.md not in stage 1');
+  assert.doesNotMatch(sys0, /Review the output/, 'reviewer.md not in stage 1 (not selected)');
+
+  // Stage 2 (implementer): only agents/implementer.md is selected and matches role.
+  const sys1 = provider.systemPrompt(1);
+  assert.match(sys1, /Implement the code/, 'implementer.md instructions reach stage 2');
+  assert.doesNotMatch(sys1, /Analyze the request/, 'analyzer.md not in stage 2');
+  assert.doesNotMatch(sys1, /Review the output/, 'reviewer.md not in stage 2 (not selected)');
+
+  // Stage 3 (reviewer): reviewer.md matches role but is NOT in user selection,
+  // so no reviewer instructions reach stage 3.
+  const sys2 = provider.systemPrompt(2);
+  assert.doesNotMatch(sys2, /Review the output/, 'reviewer.md excluded: not in user selection');
+  // Prior stage output flows into stage 3 as the user request (not the system prompt).
+  assert.match(provider.userPrompt(2), /Done/, 'prior stage output flows into stage 3');
+
+  // Verify agent-files events show the correct narrowing per stage.
+  const stage1Files = events.find((e: any) => e.type === 'agent-files');
+  assert.deepEqual(
+    stage1Files.files.map((f: { displayPath: string }) => f.displayPath),
+    ['.agents/analyzer.md'],
+    'stage 1 agent-files event shows only selected analyzer.md',
+  );
+
+  const stage2Files = events.filter((e: any) => e.type === 'agent-files')[1];
+  assert.deepEqual(
+    stage2Files.files.map((f: { displayPath: string }) => f.displayPath),
+    ['.agents/implementer.md'],
+    'stage 2 agent-files event shows only selected implementer.md',
+  );
+
+  // The finally block restores the original selection.
+  assert.deepEqual(session.agentSelection, ['.agents/analyzer.md', '.agents/implementer.md']);
+});
+
+test('runStages excludes unselected files even when they match a stage role', async () => {
+  const root = makeTempWorkspace({
+    '.agents/selected.md': '---\nrole: analyzer\n---\n# Selected\nI am selected.',
+    '.agents/unselected.md': '---\nrole: analyzer\n---\n# Unselected\nI am NOT selected.',
+  });
+  const provider = new CapturingProvider();
+
+  // User selects only selected.md. unselected.md matches the same role but is not pinned.
+  const session = new HarnessSession({
+    host: new FakeHost(root),
+    config: {
+      ...DEFAULT_CONFIG,
+      provider: 'mock',
+      agentStages: [{ role: 'analyzer', prompt: 'Analyze:' }] as AgentStage[],
+    },
+    provider,
+    agentSelection: ['.agents/selected.md'],
+  });
+
+  const events: any[] = [];
+  await session.runStages(
+    [{ role: 'analyzer', prompt: 'Analyze:' }] as AgentStage[],
+    (event) => events.push(event),
+    { prompt: 'Do it' },
+  );
+
+  const sys = provider.systemPrompt(0);
+  assert.match(sys, /I am selected/, 'selected.md instructions reach the stage');
+  assert.doesNotMatch(sys, /I am NOT selected/, 'unselected.md excluded despite matching role');
 });
 
 test('replace preserves untouched mixed endings, Unicode and BOM; uses local endings for inserted lines', async () => {
