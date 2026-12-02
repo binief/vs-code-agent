@@ -4,6 +4,7 @@ const vscode = acquireVsCodeApi();
 
 const initialPromptEl = document.getElementById('initialPrompt');
 const useRepoFilesEl = document.getElementById('useRepoFiles');
+const frameworkEl = document.getElementById('framework');
 const btnRefine = document.getElementById('btnRefine');
 const btnCancel = document.getElementById('btnCancel');
 const refinedSection = document.getElementById('refinedSection');
@@ -62,6 +63,7 @@ btnRefine.addEventListener('click', () => {
     type: 'refine',
     text: initialPromptEl.value,
     useRepoFiles: useRepoFilesEl.checked,
+    framework: frameworkEl.value || null,
   });
 });
 

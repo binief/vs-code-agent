@@ -348,6 +348,44 @@ test('the agents picker pins a subset, persists it and keeps the chip honest', a
   fs.rmSync(path.join(root, 'agent.md'), { force: true });
 });
 
+test('changing agent selection applies the new files to the next execution', async () => {
+  const { controller, messages } = makeController();
+  fs.writeFileSync(path.join(root, 'agent.md'), 'root rules\\n');
+  fs.mkdirSync(path.join(root, '.agents'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.agents', 'review.md'), 'review rules\\n');
+
+  // Start with both files selected (null = everything).
+  await controller.saveAgentSelection(null);
+  let state = controller.getState();
+  assert.equal(state.agentFiles?.length, 2, 'both files active initially');
+
+  // Switch to only review.md.
+  await controller.saveAgentSelection(['.agents/review.md']);
+  const saved = messages.filter((m) => m.type === 'agent-settings-saved').pop();
+  assert.equal(saved.ok, true);
+  assert.deepEqual(saved.selection, ['.agents/review.md']);
+
+  state = controller.getState();
+  assert.deepEqual(
+    state.agentFiles?.map((f) => f.displayPath).sort(),
+    ['.agents/review.md'],
+    'only the newly selected file is active',
+  );
+  assert.equal(state.agentFilesCount, 1);
+  assert.equal(state.agentFilesAvailable, 2, 'discovery still found both files');
+
+  // The old selection must not leak: agent.md is no longer active.
+  assert.ok(
+    !state.agentFiles?.some((f) => f.displayPath === 'agent.md'),
+    'agent.md excluded after switching selection',
+  );
+
+  // Clear the stored pin so later controllers (and tests) see "everything".
+  workspaceStateStore.delete('codingHarness.agentSelection');
+  fs.rmSync(path.join(root, '.agents'), { recursive: true, force: true });
+  fs.rmSync(path.join(root, 'agent.md'), { force: true });
+});
+
 test('subagents setting is off by default and follows VS Code configuration', () => {
   const { controller } = makeController();
   try {
