@@ -46,6 +46,7 @@
     "onCommand:codingHarness.openAgentFiles",
     "onCommand:codingHarness.reloadAgentFiles",
     "onCommand:codingHarness.previewContext",
+    "onCommand:codingHarness.refinePrompt",
     "onCommand:codingHarness.selectCopilotModel",
     "onCommand:codingHarness.listDetachedProcesses",
     "onCommand:codingHarness.stopDetachedCommands",
@@ -145,6 +146,11 @@
         "icon": "$(eye)"
       },
       {
+        "command": "codingHarness.refinePrompt",
+        "title": "Coding Harness: Refine Prompt",
+        "icon": "$(edit)"
+      },
+      {
         "command": "codingHarness.selectCopilotModel",
         "title": "Coding Harness: Select Copilot Model"
       },
@@ -200,6 +206,11 @@
           "command": "codingHarness.showLog",
           "when": "view == codingHarness.chat",
           "group": "navigation@5"
+        },
+        {
+          "command": "codingHarness.refinePrompt",
+          "when": "view == codingHarness.chat",
+          "group": "navigation@6"
         }
       ],
       "editor/context": [
@@ -213,6 +224,10 @@
         {
           "command": "codingHarness.askAboutSelection",
           "when": "editorHasSelection"
+        },
+        {
+          "command": "codingHarness.refinePrompt",
+          "title": "Coding Harness: Refine Prompt"
         }
       ]
     },

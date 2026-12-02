@@ -265,6 +265,67 @@ export class HarnessSession {
     this.lastAllowedTools = undefined;
   }
 
+  /**
+   * Refine a user's initial request into a clear, effective prompt for the
+   * coding agent. When useRepoFiles is true, workspace context (open files,
+   * folder structure, environment) is included so the refined prompt can
+   * reference specific files and project details. No tools are executed —
+   * this only returns refined prompt text.
+   */
+  async refinePrompt(prompt: string, useRepoFiles: boolean): Promise<string> {
+    const provider = this.deps.provider;
+    const config = this.deps.config;
+    const host = this.deps.host;
+
+    let context = '';
+    if (useRepoFiles) {
+      const workspace = await host.getWorkspaceContext?.();
+      if (workspace) {
+        const folders = workspace.folders?.length ? workspace.folders.join(', ') : '(none)';
+        const openFiles = workspace.openFiles?.length
+          ? workspace.openFiles.map((f) => `${f.path} (${f.languageId})`).join(', ')
+          : '(none)';
+        const activeFile = workspace.activeFile
+          ? `${workspace.activeFile.path} (${workspace.activeFile.languageId})`
+          : '(none)';
+        const editorName = workspace.editor?.name ?? '(unknown)';
+        const editorVersion = workspace.editor?.version ?? '(unknown)';
+        context = `
+Workspace folders: ${folders}
+Active file: ${activeFile}
+Open files: ${openFiles}
+Editor: ${editorName} ${editorVersion}
+Environment: ${Object.entries(workspace.environment ?? {}).map(([k, v]) => `${k}: ${v}`).join(', ') || '(none)'}`;
+      }
+    }
+
+    const systemPrompt = `You are a prompt refinement assistant for a coding agent. Your job is to take the user's initial request and rewrite it into a clear, detailed, effective prompt that a coding agent can execute.
+
+Guidelines:
+- Make the request specific, actionable, and well-structured
+- Include expected outputs and success criteria
+- Break complex tasks into clear steps
+- Preserve the user's intent - do not change what they want done
+- Reference specific files mentioned in the workspace context when relevant
+- Do NOT execute any tasks, write any code, or call any tools - just refine the prompt text
+- Output ONLY the refined prompt, no preamble or explanation`;
+
+    const userMessage = useRepoFiles && context
+      ? `Initial request:\n${prompt}\n\nWorkspace context:${context}\n\nPlease refine the initial request into a clear coding task prompt that accounts for the workspace context above.`
+      : `Please refine this into a clear coding task prompt:\n\n${prompt}`;
+
+    const response = await provider.chat({
+      model: config.model,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userMessage },
+      ],
+      tools: [],
+    });
+
+    return response.text.trim();
+  }
+
   /** Set the event callback used when `decomposeProject` is called directly
    *  (e.g. from /create_tasks) instead of through `runTask`. Required so the
    *  task-list approval modal can be shown to the user. */
