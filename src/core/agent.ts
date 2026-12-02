@@ -85,6 +85,95 @@ const DELEGATE_TOOL: ToolSpec = {
 };
 const SUBAGENT_READ_TOOLS = new Set(['list_files', 'read_file', 'search_text', 'get_diagnostics']);
 
+/**
+ * Proven prompt frameworks the user can choose when refining a request.
+ * Each framework gives the refined prompt a distinct, effective structure
+ * (role-based, context-rich, results-first, scenario-based, …) instead of
+ * a free-form rewrite. Based on widely used frameworks such as APE, RACE,
+ * CARE, RISE, ROSES, SPARK, CREATE, TRACE, ERA and TAG.
+ */
+export interface PromptFramework {
+  id: string;
+  name: string;
+  /** Short description shown in the framework picker. */
+  description: string;
+  /** Guidance the refinement model follows to shape the output prompt. */
+  structure: string;
+}
+
+/** All available frameworks; the first is the default when none is chosen. */
+export const PROMPT_FRAMEWORKS: PromptFramework[] = [
+  {
+    id: 'ape',
+    name: 'APE',
+    description: 'Action, Purpose, Expectation — Simple 3-step framework for clear instructions',
+    structure: 'Structure the refined prompt with: Action (what to do), Purpose (why it matters), Expectation (what success looks like). Keep it short and direct.',
+  },
+  {
+    id: 'tag',
+    name: 'TAG',
+    description: 'Task, Action, Goal — Goal-focused framework for task completion',
+    structure: 'Structure the refined prompt with: Task (what needs doing), Action (concrete steps to take), Goal (the desired outcome).',
+  },
+  {
+    id: 'race',
+    name: 'RACE',
+    description: 'Role, Action, Context, Expectation — Role-based framework with detailed context',
+    structure: 'Structure the refined prompt with: Role (who the agent is / what persona to adopt), Action (the task to perform), Context (relevant background, files, constraints), Expectation (what a good result looks like).',
+  },
+  {
+    id: 'care',
+    name: 'CARE',
+    description: 'Context, Action, Result, Example — Context-rich framework with practical examples',
+    structure: 'Structure the refined prompt with: Context (background and constraints), Action (what to do), Result (expected output), Example (a concrete example of the desired result, if helpful).',
+  },
+  {
+    id: 'rise',
+    name: 'RISE',
+    description: 'Role, Input, Steps, Expectation — Step-by-step process framework with clear inputs',
+    structure: 'Structure the refined prompt with: Role (the agent role), Input (what the agent starts with), Steps (ordered steps to follow), Expectation (what completion means).',
+  },
+  {
+    id: 'era',
+    name: 'ERA',
+    description: 'Expectation, Role, Action — Results-first framework with clear expectations',
+    structure: 'Structure the refined prompt with: Expectation (the desired end result first), Role (who should do the work), Action (the steps to get there).',
+  },
+  {
+    id: 'create',
+    name: 'CREATE',
+    description: 'Character, Request, Examples, Additions, Type, Expectation — Advanced framework for creative projects',
+    structure: 'Structure the refined prompt with: Character (persona), Request (what is being asked), Examples (samples to follow), Additions (extra constraints), Type (output format), Expectation (success criteria).',
+  },
+  {
+    id: 'trace',
+    name: 'TRACE',
+    description: 'Task, Request, Action, Context, Expectation — Comprehensive framework for complex projects',
+    structure: 'Structure the refined prompt with: Task (the overall task), Request (specific ask), Action (steps to take), Context (background and constraints), Expectation (what success looks like).',
+  },
+  {
+    id: 'roses',
+    name: 'ROSES',
+    description: 'Role, Objective, Situation, Expected Solution, Success criteria — Scenario-based framework for complex situations',
+    structure: 'Structure the refined prompt with: Role (persona), Objective (goal), Situation (current state and constraints), Expected Solution (what to produce), Success criteria (how to verify it is correct).',
+  },
+  {
+    id: 'spark',
+    name: 'SPARK',
+    description: 'Situation, Problem, Action, Result, Keep — Strategic framework for problem-solving',
+    structure: 'Structure the refined prompt with: Situation (current state), Problem (what is wrong or missing), Action (what to do about it), Result (desired outcome), Keep (what to preserve or avoid changing).',
+  },
+];
+
+/** The framework used when the user does not pick one. */
+export const DEFAULT_PROMPT_FRAMEWORK = PROMPT_FRAMEWORKS[0];
+
+/** Returns the structure guidance for a framework, or the default when unknown. */
+export function frameworkStructure(frameworkId?: string | null): string {
+  const framework = PROMPT_FRAMEWORKS.find((f) => f.id === frameworkId);
+  return framework ? framework.structure : DEFAULT_PROMPT_FRAMEWORK.structure;
+}
+
 /** Include the reserved delegation name for policy parsing, even when disabled. */
 export function withDelegationSpec(specs: readonly ToolSpec[]): ToolSpec[] {
   return [...specs.filter((spec) => spec.name !== DELEGATE_TOOL.name), DELEGATE_TOOL];
@@ -269,10 +358,15 @@ export class HarnessSession {
    * Refine a user's initial request into a clear, effective prompt for the
    * coding agent. When useRepoFiles is true, workspace context (open files,
    * folder structure, environment) is included so the refined prompt can
-   * reference specific files and project details. No tools are executed —
-   * this only returns refined prompt text.
+   * reference specific files and project details. When framework is set, the
+   * refined prompt follows that framework's structure (APE, RACE, CARE, …).
+   * No tools are executed — this only returns refined prompt text.
    */
-  async refinePrompt(prompt: string, useRepoFiles: boolean): Promise<string> {
+  async refinePrompt(
+    prompt: string,
+    useRepoFiles: boolean,
+    framework?: string | null,
+  ): Promise<string> {
     const provider = this.deps.provider;
     const config = this.deps.config;
     const host = this.deps.host;
@@ -299,7 +393,11 @@ Environment: ${Object.entries(workspace.environment ?? {}).map(([k, v]) => `${k}
       }
     }
 
+    const structure = frameworkStructure(framework);
     const systemPrompt = `You are a prompt refinement assistant for a coding agent. Your job is to take the user's initial request and rewrite it into a clear, detailed, effective prompt that a coding agent can execute.
+
+Framework to follow:
+${structure}
 
 Guidelines:
 - Make the request specific, actionable, and well-structured

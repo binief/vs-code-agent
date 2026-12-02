@@ -1263,13 +1263,17 @@ export class HarnessController {
    * When useRepoFiles is true, workspace context is included so the refined
    * prompt can reference specific files and project details.
    */
-  async refinePrompt(prompt: string, useRepoFiles: boolean): Promise<string> {
+  async refinePrompt(
+    prompt: string,
+    useRepoFiles: boolean,
+    framework?: string | null,
+  ): Promise<string> {
     await this.whenReady();
     if (this.state.busy) {
       throw new Error('Coding Harness is already running a task. Stop it first.');
     }
     const session = await this.ensureSession();
-    return session.refinePrompt(prompt, useRepoFiles);
+    return session.refinePrompt(prompt, useRepoFiles, framework);
   }
 
   async run(prompt: string, rawImages?: readonly RawImageInput[]): Promise<void> {

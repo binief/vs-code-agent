@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { PROMPT_FRAMEWORKS } from '../core/agent';
 import type { HarnessController } from './controller';
 import type { Logger } from './log';
 
@@ -98,6 +99,17 @@ export class RefineView {
       <div class="hint">When enabled, open files and workspace structure are used to make the refined prompt more specific.</div>
     </section>
 
+    <section class="section">
+      <label class="label">Framework</label>
+      <select id="framework">
+        <option value="">None (general refinement)</option>
+${PROMPT_FRAMEWORKS.map(
+  (f) => `        <option value="${f.id}">${f.name} — ${f.description}</option>`,
+).join('\n')}
+      </select>
+      <div class="hint">Choose a proven structure (APE, RACE, CARE, …) for the refined prompt.</div>
+    </section>
+
     <div class="button-row">
       <button id="btnRefine" class="btn btn-primary">Refine</button>
       <button id="btnCancel" class="btn btn-secondary">Cancel</button>
@@ -133,9 +145,10 @@ export class RefineView {
           return;
         }
         const useRepoFiles = Boolean(message.useRepoFiles);
+        const framework = message.framework ?? null;
         try {
           this.post({ type: 'loading', loading: true });
-          const refined = await this.controller.refinePrompt(initial, useRepoFiles);
+          const refined = await this.controller.refinePrompt(initial, useRepoFiles, framework);
           this.refinedPrompt = refined;
           this.post({
             type: 'refined',

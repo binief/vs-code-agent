@@ -3,7 +3,13 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { after, test } from 'node:test';
-import { HarnessSession, parseToolArguments } from '../core/agent';
+import {
+  DEFAULT_PROMPT_FRAMEWORK,
+  HarnessSession,
+  PROMPT_FRAMEWORKS,
+  frameworkStructure,
+  parseToolArguments,
+} from '../core/agent';
 import { CheckpointStore, diffPreview } from '../core/checkpoints';
 import { applyEol, detectEol, NATIVE_EOL, normalizeEol, replaceNormalizedPreservingEol, resolveEol } from '../core/lineEndings';
 import { globToRegExp, matchesGlob, resolveWorkspacePath, PathError } from '../core/paths';
@@ -842,6 +848,85 @@ test('runStages excludes unselected files even when they match a stage role', as
   const sys = provider.systemPrompt(0);
   assert.match(sys, /I am selected/, 'selected.md instructions reach the stage');
   assert.doesNotMatch(sys, /I am NOT selected/, 'unselected.md excluded despite matching role');
+});
+
+/* -------------------------------------------------- prompt framework selection */
+
+test('frameworkStructure returns the guidance for each known framework', () => {
+  const expected: Record<string, string> = {
+    ape: 'Action (what to do), Purpose (why it matters), Expectation (what success looks like)',
+    tag: 'Task (what needs doing), Action (concrete steps to take), Goal (the desired outcome)',
+    race: 'Role (who the agent is / what persona to adopt), Action (the task to perform)',
+    care: 'Context (background and constraints), Action (what to do), Result (expected output)',
+    rise: 'Role (the agent role), Input (what the agent starts with), Steps (ordered steps to follow)',
+    era: 'Expectation (the desired end result first), Role (who should do the work)',
+    create: 'Character (persona), Request (what is being asked), Examples (samples to follow)',
+    trace: 'Task (the overall task), Request (specific ask), Action (steps to take)',
+    roses: 'Role (persona), Objective (goal), Situation (current state and constraints)',
+    spark: 'Situation (current state), Problem (what is wrong or missing), Action (what to do about it)',
+  };
+  for (const fw of PROMPT_FRAMEWORKS) {
+    const structure = frameworkStructure(fw.id);
+    assert.ok(structure.length > 0, `${fw.id} has non-empty structure`);
+    for (const keyword of expected[fw.id]!.split(', ')) {
+      assert.ok(structure.includes(keyword), `${fw.id} structure mentions ${keyword}`);
+    }
+  }
+});
+
+test('frameworkStructure falls back to APE for an unknown framework id', () => {
+  const unknown = frameworkStructure('no-such-framework');
+  const defaultStructure = frameworkStructure(DEFAULT_PROMPT_FRAMEWORK.id);
+  assert.equal(unknown, defaultStructure);
+});
+
+test('refinePrompt includes the framework structure in the system prompt', async () => {
+  const root = makeTempWorkspace();
+  const provider = new CapturingProvider();
+  const session = new HarnessSession({
+    host: new FakeHost(root),
+    config: { ...DEFAULT_CONFIG, provider: 'mock' },
+    provider,
+  });
+
+  // No framework: uses the default (APE) structure.
+  await session.refinePrompt('add input validation to the signup endpoint', false);
+  const sysDefault = provider.systemPrompt(0);
+  assert.match(sysDefault, /Action \(what to do\)/, 'default framework uses APE structure');
+
+  // RACE: role-based structure with detailed context.
+  await session.refinePrompt('refactor the auth module', false, 'race');
+  const sysRace = provider.systemPrompt(1);
+  assert.match(sysRace, /Role \(who the agent is/, 'RACE framework uses role-based structure');
+  assert.match(sysRace, /Context \(relevant background/, 'RACE includes context guidance');
+
+  // CARE: context-rich with examples.
+  await session.refinePrompt('write a unit test', false, 'care');
+  const sysCare = provider.systemPrompt(2);
+  assert.match(sysCare, /Example \(a concrete example/, 'CARE includes example guidance');
+
+  // ROSES: scenario-based with success criteria.
+  await session.refinePrompt('migrate the database', false, 'roses');
+  const sysRoses = provider.systemPrompt(3);
+  assert.match(sysRoses, /Success criteria \(how to verify/, 'ROSES includes success criteria');
+
+  // useRepoFiles=true without a workspace context still completes gracefully.
+  await session.refinePrompt('fix the bug', true, 'ape');
+  assert.ok(provider.userPrompt(4).length > 0, 'user message present with useRepoFiles');
+});
+
+test('refinePrompt returns only the refined text with no preamble', async () => {
+  const root = makeTempWorkspace();
+  const provider = new CapturingProvider();
+  const session = new HarnessSession({
+    host: new FakeHost(root),
+    config: { ...DEFAULT_CONFIG, provider: 'mock' },
+    provider,
+  });
+
+  const result = await session.refinePrompt('add input validation', false);
+  assert.equal(result.trim(), result, 'no leading/trailing whitespace');
+  assert.ok(result.length > 0, 'non-empty refined prompt');
 });
 
 test('replace preserves untouched mixed endings, Unicode and BOM; uses local endings for inserted lines', async () => {
