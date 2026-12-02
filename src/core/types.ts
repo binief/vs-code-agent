@@ -286,6 +286,10 @@ export interface AgentStage {
    * Useful when an agent (e.g. analyzer) may need clarification from the
    * user before the next agent (e.g. implementer) starts. */
   waitForUserInput?: boolean;
+  /** When true, requires user approval of the task list after this stage
+   * completes before proceeding to the next stage. Overrides the global
+   * `agentStagesApproveAfterEach` setting. */
+  approveAfterEachStage?: boolean;
 }
 
 /** Which context sections are appended to the system message. */
@@ -363,6 +367,11 @@ export interface HarnessConfig {
    * files (existing behaviour). */
   agentStages: AgentStage[];
 
+  /** When true, requires user approval of the task list after each stage
+   * completes before proceeding to the next stage. Individual stages can
+   * override with `approveAfterEachStage`. */
+  agentStagesApproveAfterEach: boolean;
+
   /** Per-tool execution timeout in milliseconds. Applied in
    * HarnessSession.executeToolCall around tool.run(). 0 disables the timeout. */
   toolTimeoutMs: number;
@@ -398,6 +407,7 @@ export const DEFAULT_CONFIG: HarnessConfig = {
   taskListAutoApprove: false,
   decompositionEnabled: false,
   agentStages: [],
+  agentStagesApproveAfterEach: false,
   toolTimeoutMs: 30_000,
   agentFiles: {
     enabled: true,

@@ -1447,6 +1447,13 @@ export class HarnessSession {
         const stage = stages[i];
         const isLast = i === stages.length - 1;
 
+        // Indicate which agent is currently active in the chat view.
+        onEvent({
+          type: 'notice',
+          level: 'info',
+          message: `Agent: ${stage.role} — ${stage.prompt?.split('\n')[0] ?? 'working'}`,
+        });
+
         // Filter agent files by this stage's role, then intersect with the
         // user's manual selection if any pinned files exist.
         const rolePaths = allAgentFiles.files
@@ -1489,6 +1496,42 @@ ${currentPrompt}`
             message: `Stage "${stage.role}" ${reason}. Stopping the pipeline before the next stage.`,
           });
           break;
+        }
+
+        // Per-stage approval: if approval is required after this stage,
+        // pause and ask the user to approve the task list before proceeding.
+        if (!isLast) {
+          const approveAfterStage =
+            stage.approveAfterEachStage ??
+            this.deps.config.agentStagesApproveAfterEach;
+          if (approveAfterStage) {
+            const taskList = this.taskList;
+            if (!taskList || taskList.list().length === 0) continue;
+            onEvent({
+              type: 'notice',
+              level: 'info',
+              message: `Stage "${stage.role}" complete. Approval required before proceeding to the next stage.`,
+            });
+            const decision = await this.waitForTaskListApproval(taskList.list());
+            if (decision === 'reject') {
+              taskList.clear();
+              onEvent({ type: 'task-list', items: [] });
+              onEvent({
+                type: 'notice',
+                level: 'warn',
+                message: `Pipeline stopped by user after stage "${stage.role}".`,
+              });
+              break;
+            }
+            if (decision === 'edit') {
+              // Items were updated by respondToTaskListApproval; re-enter
+              // the checkpoint so the user can re-approve.
+              continue;
+            }
+            // decision === 'approve': proceed to next stage.
+            this.taskListApproved = true;
+            this.taskListApprovedSnapshot = [...(taskList.list() ?? [])];
+          }
         }
 
         if (!isLast) {
