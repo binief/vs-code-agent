@@ -388,10 +388,6 @@
                 "type": "string",
                 "description": "Optional prompt override for this stage."
               },
-              "maxSteps": {
-                "type": "number",
-                "description": "Optional maximum number of steps for this stage."
-              },
               "waitForUserInput": {
                 "type": "boolean",
                 "description": "When true, the pipeline pauses after this stage and waits for the user to provide feedback/input before proceeding to the next stage."
@@ -401,7 +397,9 @@
                 "description": "When true, requires user approval of the task list after this stage completes before proceeding to the next stage. Overrides the global codingHarness.agentStages.approveAfterEach setting."
               }
             },
-            "required": ["role"]
+            "required": [
+              "role"
+            ]
           },
           "markdownDescription": "Multi-agent execution flow: an ordered list of stages. Each stage runs the agent loop with only the agent.md files whose front matter `role` matches the stage's `role`. The output of one stage becomes the input of the next. When a stage needs clarification, set `waitForUserInput` to true so the pipeline pauses before the next stage starts. Set `approveAfterEach` on a stage to require task list approval after that stage. Example: `[{\"role\": \"analyzer\", \"prompt\": \"Analyze and clarify the user request.\", \"waitForUserInput\": true}, {\"role\": \"implementer\", \"prompt\": \"Implement based on the analysis.\"}]`."
         },
@@ -429,14 +427,25 @@
         },
         "codingHarness.agentFiles.names": {
           "type": "array",
-          "items": { "type": "string" },
-          "default": ["AGENTS.md", "agent.md", "agents.md", "copilot-instructions.md"],
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "AGENTS.md",
+            "agent.md",
+            "agents.md",
+            "copilot-instructions.md"
+          ],
           "markdownDescription": "Exact file names searched in the workspace root and its subdirectories (case-insensitive). Use `codingHarness.agentFiles.patterns` for names that vary, or put the file in `.agents/`."
         },
         "codingHarness.agentFiles.patterns": {
           "type": "array",
-          "items": { "type": "string" },
-          "default": ["*.instructions.md"],
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "*.instructions.md"
+          ],
           "markdownDescription": "Glob patterns matched against the workspace-relative path, so instruction files can have any name (`code-review.md`, `test.md`, `**/rules/*.md`, …). Files inside `.agents/`, `.agent/`, `.github/instructions/` and `.vscode/instructions/` are loaded whatever they are called, without a pattern."
         },
         "codingHarness.agentFiles.includeUser": {
@@ -475,7 +484,9 @@
         },
         "codingHarness.agentFiles.extraPaths": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [],
           "markdownDescription": "Additional agent files to load, as workspace-relative, `~/` or absolute paths. Paths may point outside the workspace (e.g. `../shared/agent.md`), which is the way to share instructions between repositories. A directory is scanned for the configured names."
         },
@@ -516,8 +527,14 @@
         },
         "codingHarness.mcp.configFiles": {
           "type": "array",
-          "items": { "type": "string" },
-          "default": [".vscode/mcp.json", ".mcp.json", "mcp.json"],
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            ".vscode/mcp.json",
+            ".mcp.json",
+            "mcp.json"
+          ],
           "markdownDescription": "Config files scanned for MCP servers, relative to the workspace root or absolute. Supports the VS Code shape (`servers`) and the Claude/Cursor shape (`mcpServers`), plus `${env:VAR}`, `${workspaceFolder}`, `${userHome}` and `${input:id}` placeholders."
         },
         "codingHarness.mcp.servers": {
@@ -527,15 +544,51 @@
           "additionalProperties": {
             "type": "object",
             "properties": {
-              "type": { "type": "string", "enum": ["stdio", "http", "sse"], "markdownDescription": "Transport override. Default: inferred — `url` means `http`, `command` means `stdio`." },
-              "command": { "type": "string", "markdownDescription": "Executable to spawn (stdio transport). Required unless `url` is set." },
-              "args": { "type": "array", "items": { "type": "string" } },
-              "env": { "type": "object", "additionalProperties": { "type": "string" } },
-              "cwd": { "type": "string" },
-              "url": { "type": "string", "markdownDescription": "Server endpoint URL, `http://` or `https://` (http/sse transports). Required unless `command` is set." },
-              "headers": { "type": "object", "additionalProperties": { "type": "string" }, "markdownDescription": "Extra HTTP request headers (http/sse transports), e.g. `{\"Authorization\": \"Bearer …\"}`." },
-              "disabled": { "type": "boolean" },
-              "timeoutMs": { "type": "number" }
+              "type": {
+                "type": "string",
+                "enum": [
+                  "stdio",
+                  "http",
+                  "sse"
+                ],
+                "markdownDescription": "Transport override. Default: inferred — `url` means `http`, `command` means `stdio`."
+              },
+              "command": {
+                "type": "string",
+                "markdownDescription": "Executable to spawn (stdio transport). Required unless `url` is set."
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "cwd": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string",
+                "markdownDescription": "Server endpoint URL, `http://` or `https://` (http/sse transports). Required unless `command` is set."
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "markdownDescription": "Extra HTTP request headers (http/sse transports), e.g. `{\"Authorization\": \"Bearer …\"}`."
+              },
+              "disabled": {
+                "type": "boolean"
+              },
+              "timeoutMs": {
+                "type": "number"
+              }
             }
           }
         },
@@ -605,9 +658,9 @@
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^20.11.30",
     "@types/vscode": "^1.85.0",
-    "typescript": "^5.4.5",
     "@vscode/vsce": "^3.2.1",
-    "jsdom": "^26.1.0"
+    "jsdom": "^26.1.0",
+    "typescript": "^5.9.3"
   },
   "dependencies": {
     "js-yaml": "^4.3.2"

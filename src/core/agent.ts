@@ -137,6 +137,10 @@ export class HarnessSession {
   private taskListApprovedSnapshot: TaskItem[] | undefined = undefined;
   /** Resolver for the pending task-list approval promise. */
   private taskListApprovalResolve?: (decision: 'approve' | 'reject' | 'edit') => void;
+  /** Rejector for the pending task-list approval promise (used on timeout/abort). */
+  private taskListApprovalReject?: (err: Error) => void;
+  /** Timer handle for the task-list approval timeout (cleared on resolve). */
+  private taskListApprovalTimer?: ReturnType<typeof setTimeout>;
   /** The onEvent callback active during the current runTask call. */
   private currentOnEvent?: (event: HarnessEvent) => void;
 
@@ -272,10 +276,17 @@ export class HarnessSession {
    * Emits a task-list approval request and waits for the user to approve,
    * reject, or edit the proposed task list.
    */
-  async waitForTaskListApproval(items: TaskItem[]): Promise<'approve' | 'reject' | 'edit'> {
+  async waitForTaskListApproval(items: TaskItem[], timeoutMs = 300_000): Promise<'approve' | 'reject' | 'edit'> {
     this.currentOnEvent?.({ type: 'task-list-approval', action: 'request', items });
-    return new Promise<'approve' | 'reject' | 'edit'>((resolve) => {
+    return new Promise<'approve' | 'reject' | 'edit'>((resolve, reject) => {
       this.taskListApprovalResolve = resolve;
+      this.taskListApprovalReject = reject;
+      this.taskListApprovalTimer = setTimeout(() => {
+        this.taskListApprovalResolve = undefined;
+        this.taskListApprovalReject = undefined;
+        this.taskListApprovalTimer = undefined;
+        reject(new Error('Task list approval timed out.'));
+      }, timeoutMs);
     });
   }
 
@@ -290,6 +301,11 @@ export class HarnessSession {
     const resolve = this.taskListApprovalResolve;
     if (!resolve) return;
     this.taskListApprovalResolve = undefined;
+    this.taskListApprovalReject = undefined;
+    if (this.taskListApprovalTimer) {
+      clearTimeout(this.taskListApprovalTimer);
+      this.taskListApprovalTimer = undefined;
+    }
     if (items) {
       this.taskList = new TaskListStore();
       this.taskList.restore(items);
@@ -622,8 +638,13 @@ export class HarnessSession {
     this.taskListApproved = false;
     // Never strand a waiter: reset can happen while a task is awaiting approval.
     const pendingApproval = this.taskListApprovalResolve;
+    this.taskListApprovalResolve = undefined;
+    this.taskListApprovalReject = undefined;
+    if (this.taskListApprovalTimer) {
+      clearTimeout(this.taskListApprovalTimer);
+      this.taskListApprovalTimer = undefined;
+    }
     if (pendingApproval) {
-      this.taskListApprovalResolve = undefined;
       pendingApproval('reject');
     }
   }
@@ -1459,10 +1480,24 @@ export class HarnessSession {
         const rolePaths = allAgentFiles.files
           .filter((file) => file.role === stage.role)
           .map((file) => file.displayPath);
+        if (rolePaths.length === 0) {
+          onEvent({
+            type: 'notice',
+            level: 'warn',
+            message: `No agent files match role "${stage.role}". Stage will run without role-specific instructions.`,
+          });
+        }
         const stagePaths = userSet
           ? rolePaths.filter((p) => userSet.has(toPosix(p.trim()).replace(/^\.\//, '')))
           : rolePaths;
         this.setAgentSelection(stagePaths);
+
+        // Reset approval state so each stage gets its own task-list approval
+        // gate inside runTask. taskListAutoApprove bypasses this.
+        if (!this.deps.config.taskListAutoApprove) {
+          this.taskListApproved = false;
+          this.taskListApprovedSnapshot = undefined;
+        }
 
         // Build the stage prompt: stage-specific instruction prefix + input.
         const stagePrompt = stage.prompt
@@ -1484,10 +1519,8 @@ ${currentPrompt}`
         // analyzer (or any stage) needs clarification, was cancelled, or
         // errored, stop the pipeline so the user can respond before the next
         // agent starts.
-        const needsUserInput =
-          result.waitingForUserInput === true || stage.waitForUserInput === true;
-        if (!isLast && (result.outcome !== 'complete' || needsUserInput)) {
-          const reason = needsUserInput
+        if (!isLast && (result.outcome !== 'complete' || stage.waitForUserInput === true)) {
+          const reason = stage.waitForUserInput === true
             ? 'needs user input before continuing'
             : `did not complete (${result.outcome})`;
           onEvent({
@@ -1524,8 +1557,9 @@ ${currentPrompt}`
               break;
             }
             if (decision === 'edit') {
-              // Items were updated by respondToTaskListApproval; re-enter
-              // the checkpoint so the user can re-approve.
+              // Items were updated by respondToTaskListApproval; re-run
+              // the current stage so the agent sees the revised task list.
+              i -= 1;
               continue;
             }
             // decision === 'approve': proceed to next stage.
@@ -1549,6 +1583,17 @@ ${currentPrompt}`
       // (or the agent-selection UI) would show fewer agents than the user
       // originally pinned.
       this.setAgentSelection(originalSelection);
+      // Never strand a waiter if the pipeline was aborted mid-approval.
+      const pendingApproval = this.taskListApprovalResolve;
+      if (pendingApproval) {
+        this.taskListApprovalResolve = undefined;
+        this.taskListApprovalReject = undefined;
+        if (this.taskListApprovalTimer) {
+          clearTimeout(this.taskListApprovalTimer);
+          this.taskListApprovalTimer = undefined;
+        }
+        pendingApproval('reject');
+      }
     }
 
     if (!finalResult) {
