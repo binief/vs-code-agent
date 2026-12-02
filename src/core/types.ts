@@ -279,8 +279,6 @@ export interface AgentStage {
   /** Optional prompt override for this stage. When omitted, the user's
    * original prompt (or the previous stage's output) is used as-is. */
   prompt?: string;
-  /** Optional maximum number of steps for this stage. */
-  maxSteps?: number;
   /** When true, the pipeline pauses after this stage and waits for the
    * user to provide feedback/input before proceeding to the next stage.
    * Useful when an agent (e.g. analyzer) may need clarification from the
