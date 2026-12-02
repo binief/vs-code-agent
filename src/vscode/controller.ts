@@ -905,6 +905,7 @@ export class HarnessController {
       taskListAutoApprove: c.get<boolean>('taskList.autoApprove') === true,
       decompositionEnabled: c.get<boolean>('decomposition.enabled') === true,
       agentStages: c.get('agentStages') ?? DEFAULT_CONFIG.agentStages,
+      agentStagesApproveAfterEach: c.get<boolean>('agentStages.approveAfterEach') === true,
       agentFiles: {
         enabled: Boolean(agentEnabled),
         names: agentNames,
