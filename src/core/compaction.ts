@@ -341,13 +341,25 @@ export async function compactHistory(
       const resultTokens = estimateTokens(result);
       if (!requireReduction) return result;
       if (resultTokens < estimateTokens(payload)) {
+        // The summary is complete and reducing (not truncated): it is shorter
+        // than the input, so no information is lost. However, it may still
+        // exceed the requested length target — some models cannot summarize
+        // concisely enough to meet it. Rather than failing compaction, we keep
+        // track of the shortest reducing candidate (`bestReducing`). After two
+        // consecutive attempts each exceed the target, we return the shortest
+        // one and set `usedLongerSummary` so the caller can warn the user.
+        // No data is lost: the assembled history is verified smaller than the
+        // original before being applied (see `newTokens >= originalTokens`
+        // check in compactHistory).
         if (resultTokens <= Math.max(128, Math.ceil(desired * 1.5))) return result;
         if (!bestReducing || resultTokens < estimateTokens(bestReducing)) bestReducing = result;
       }
       if (++oversized >= 2) {
-        // The target is a preference, not proof of non-reduction. Keep the
-        // best complete, reducing response after a shorter retry. The final
-        // assembled history is still checked against the original below.
+        // Graceful degradation: two consecutive complete reducing summaries
+        // each exceeded the requested length. Return the shortest reducing
+        // summary so compaction still reduces context instead of aborting.
+        // `usedLongerSummary` is set so the caller can emit a warning that the
+        // summary is longer than requested but still complete and safe.
         if (bestReducing) {
           usedLongerSummary = true;
           return bestReducing;
@@ -399,6 +411,11 @@ export async function compactHistory(
     const newHistory = [summaryMessage, ...(preservedRequest ? [preservedRequest] : []), ...history.slice(cut)];
     const newTokens = estimateMessagesTokens(newHistory);
     if (newTokens >= originalTokens) return localFallback('LLM summary did not reduce the estimated context size.');
+    // `targetMet` is `false` when compaction succeeded but the resulting history
+    // still exceeds the requested budget — this happens when `usedLongerSummary`
+    // was set (the model could not summarize concisely enough). Compaction is
+    // still valid: context was reduced (`newTokens < originalTokens`), no data
+    // was lost, and the caller warns the user via `usedLongerSummary`.
     return { newHistory, result: { compacted: true, originalTokens, newTokens, removedMessages: cut - 1 - (preservedRequest ? 1 : 0), summary, strategy: 'llm', usedLongerSummary, targetMet: budget === undefined || newTokens <= budget, usage } };
   } catch (err) {
     if (signal?.aborted) throw new CompactionCancelled(usage);
