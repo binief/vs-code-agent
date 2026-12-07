@@ -370,9 +370,14 @@
           "markdownDescription": "Opt-in: use a text-based ChatML tool protocol instead of structured `tools`. For llama.cpp servers started without `--jinja`, which reject `tools` in `/chat/completions`. Tool definitions, calls and results are translated into text the model can read and emit. Adds prompt tokens and is model-dependent — structured mode (default) is recommended whenever the endpoint supports `tools`. Requires `codingHarness.provider` = `openai`."
         },
         "codingHarness.subagents.enabled": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Start a read-only subagent before every task, if the selected agent files explicitly allow `subagent` or `delegate_task` and read/search tools. On failure or missing permission, warn and continue with the main agent. Subagents use the same provider, have separate context, cannot edit or use MCP, and may increase time and token usage."
+          "type": "string",
+          "enum": [
+            "auto",
+            "model-decides",
+            "off"
+          ],
+          "default": "off",
+          "markdownDescription": "Subagent mode. `off` disables subagents. `auto` starts a read-only subagent before every parent task, if the selected agent files explicitly allow `subagent` or `delegate_task` and read/search tools. `model-decides` exposes `delegate_task` as a normal tool for the model to choose when to delegate, without an automatic subagent. On failure or missing permission, warn and continue with the main agent. Subagents use the same provider, have separate context, cannot edit or use MCP, and may increase time and token usage."
         },
         "codingHarness.taskList.enabled": {
           "type": "boolean",

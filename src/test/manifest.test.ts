@@ -92,8 +92,9 @@ test('chat saving and its folder are configurable per workspace with backward-co
 
 test('subagent delegation is an opt-in setting', () => {
   const setting = manifest.contributes.configuration.properties['codingHarness.subagents.enabled'];
-  assert.equal(setting.type, 'boolean');
-  assert.equal(setting.default, false);
+  assert.equal(setting.type, 'string');
+  assert.deepEqual(setting.enum, ['auto', 'model-decides', 'off']);
+  assert.equal(setting.default, 'off');
 });
 
 test('there is no built-in prompt setting; instructions come from agent files', () => {

@@ -19,14 +19,14 @@ class Host implements HarnessHost {
   log(): void {}
   async requestApproval(): Promise<'apply'> { return 'apply'; }
 }
-const config = (enabled: boolean) => ({ ...DEFAULT_CONFIG, subagentsEnabled: enabled, stream: false,
+const config = (enabled: 'auto' | 'model-decides' | false) => ({ ...DEFAULT_CONFIG, subagentsEnabled: enabled, stream: false,
   compaction: { ...DEFAULT_CONFIG.compaction, enabled: false } });
 const delegation = (task = 'Inspect the file') => ({ id: 'delegate-1', name: 'delegate_task', arguments: JSON.stringify({ task, context: 'Check secret.txt only.' }) });
 const isChild = (req: ChatRequest) => req.messages.some(m => m.role === 'user' && m.content.startsWith('Delegated task:'));
 
-test('subagent setting defaults off and cannot bypass the selected agent policy', async () => {
+test('subagent setting defaults off and cannot bypass the selected agent policy', async () => { 
   assert.equal(resolveConfig(undefined).subagentsEnabled, false);
-  for (const [enabled, tools] of [[false, 'read, subagent'], [true, 'read'], [true, ''], [false, 'read, delegate_task']] as const) {
+  for (const [enabled, tools] of [[false, 'read, subagent'], ['auto', 'read'], ['auto', ''], [false, 'read, delegate_task']] as const) {
     const dir = workspace(tools);
     try {
       const requests: ChatRequest[] = [];
@@ -78,7 +78,7 @@ test('a separate read-only child passes back only findings, with usage and denie
       assert.ok(!req.messages.some(m => m.role === 'tool' && m.name === 'read_file'));
       return { text: 'Main agent finished.', toolCalls: [], usage: { inputTokens: 2, outputTokens: 2 } };
     } };
-    const session = new HarnessSession({ host: new Host(dir), config: config(true), provider });
+    const session = new HarnessSession({ host: new Host(dir), config: config('auto'), provider });
     session.restoreConversation([{ role: 'user', content: 'PARENT_PRIVATE_HISTORY' }]);
     const events: HarnessEvent[] = [];
     const result = await session.runTask('Investigate.', e => events.push(e));
@@ -101,7 +101,7 @@ test('failed child is not presented as a successful result', async () => {
       if (isChild(req)) throw new Error('child model unavailable');
       return ++mainTurns === 1 ? { text: '', toolCalls: [delegation()] } : { text: 'Could not investigate.', toolCalls: [] };
     } };
-    const session = new HarnessSession({ host: new Host(dir), config: config(true), provider });
+    const session = new HarnessSession({ host: new Host(dir), config: config('auto'), provider });
     const events: HarnessEvent[] = [];
     await session.runTask('Inspect.', e => events.push(e));
     assert.ok(events.some(e => e.type === 'tool-end' && e.name === 'delegate_task' && !e.ok));
@@ -124,7 +124,7 @@ test('cancelling the parent aborts a running child and leaves a paired transcrip
       });
       throw new Error('aborted');
     } };
-    const session = new HarnessSession({ host: new Host(dir), config: config(true), provider });
+    const session = new HarnessSession({ host: new Host(dir), config: config('auto'), provider });
     const run = session.runTask('Inspect.', () => {});
     await started;
     session.cancel();
@@ -147,7 +147,7 @@ test('multiple selected agent policies must all permit delegation', async () => 
       seen.push(req.messages);
       return seen.length === 1 ? { text: '', toolCalls: [delegation()] } : { text: 'Done.', toolCalls: [] };
     } };
-    const session = new HarnessSession({ host: new Host(dir), config: config(true), provider });
+    const session = new HarnessSession({ host: new Host(dir), config: config('auto'), provider });
     await session.runTask('Inspect.', () => {});
     assert.match(session.transcript.find(m => m.role === 'tool')?.content ?? '', /not allowed/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -161,7 +161,7 @@ test('delegation without explicitly permitted read tools fails before starting a
       assert.ok(!isChild(req));
       return ++turns === 1 ? { text: '', toolCalls: [delegation()] } : { text: 'No read permission.', toolCalls: [] };
     } };
-    const session = new HarnessSession({ host: new Host(dir), config: config(true), provider });
+    const session = new HarnessSession({ host: new Host(dir), config: config('auto'), provider });
     await session.runTask('Inspect.', () => {});
     assert.equal(turns, 2);
     assert.match(session.transcript.find(m => m.role === 'tool')?.content ?? '', /No read-only built-in tools/);
@@ -179,7 +179,7 @@ test('incomplete child output is returned in full across continuation turns', as
         : { text: 'Second finding.', toolCalls: [], finishReason: 'stop' };
       return ++mainTurn === 1 ? { text: '', toolCalls: [delegation()] } : { text: 'Done.', toolCalls: [] };
     } };
-    const session = new HarnessSession({ host: new Host(dir), config: config(true), provider });
+    const session = new HarnessSession({ host: new Host(dir), config: config('auto'), provider });
     await session.runTask('Investigate.', () => {});
     const handoff = session.transcript.find(m => m.role === 'tool' && m.name === 'delegate_task')?.content ?? '';
     assert.match(handoff, /First finding\.[\s\S]*Second finding\./);
@@ -198,7 +198,7 @@ test('a custom tool cannot impersonate a read-only builtin in a child', async ()
       assert.ok(!isChild(req));
       return ++turns === 1 ? { text: '', toolCalls: [delegation()] } : { text: 'No safe read tool.', toolCalls: [] };
     } };
-    const session = new HarnessSession({ host: new Host(dir), config: config(true), provider, registry });
+    const session = new HarnessSession({ host: new Host(dir), config: config('auto'), provider, registry });
     await session.runTask('Inspect.', () => {});
     assert.equal(executed, false);
     assert.match(session.transcript.find(m => m.role === 'tool')?.content ?? '', /No read-only built-in tools/);
@@ -216,7 +216,7 @@ test('enabled mode automatically runs a separate child before every parent task'
         ? { text: 'Evidence: secret.txt has a verified line.', toolCalls: [], usage: { inputTokens: 10, outputTokens: 2 } }
         : { text: 'Parent response.', toolCalls: [], usage: { inputTokens: 5, outputTokens: 1 } };
     } };
-    const session = new HarnessSession({ host: new Host(dir), config: config(true), provider });
+    const session = new HarnessSession({ host: new Host(dir), config: config('auto'), provider });
     session.restoreConversation([{ role: 'user', content: 'PRIVATE_OLD_PARENT_HISTORY' }]);
     const events: HarnessEvent[] = [];
     await session.runTask('First task UNIQUE_TASK_TEXT', e => events.push(e));
@@ -240,7 +240,7 @@ test('enabled mode automatically runs a separate child before every parent task'
 });
 
 test('automatic delegation respects disabled and missing policy permissions and warns before fallback', async () => {
-  for (const [enabled, tools, warning] of [[false, 'read, subagent', false], [true, 'read', true], [true, 'subagent', true], [true, '', true]] as const) {
+  for (const [enabled, tools, warning] of [[false, 'read, subagent', false], ['auto', 'read', true], ['auto', 'subagent', true], ['auto', '', true]] as const) {
     const dir = workspace(tools);
     try {
       const seen: ChatRequest[] = [];
@@ -268,7 +268,7 @@ test('automatic child failure warns and still allows the main agent to answer', 
       if (child) throw new Error('model unavailable');
       return { text: 'Continuing without findings.', toolCalls: [] };
     } };
-    const session = new HarnessSession({ host: new Host(dir), config: config(true), provider });
+    const session = new HarnessSession({ host: new Host(dir), config: config('auto'), provider });
     const result = await session.runTask('Inspect', e => events.push(e));
     assert.equal(result.outcome, 'complete');
     assert.deepEqual(seen, [true, false]);
@@ -292,7 +292,7 @@ test('automatic child omits images and cancellation prevents the parent model ca
       await new Promise<void>(resolve => req.signal?.addEventListener('abort', () => { aborted = true; resolve(); }, { once: true }));
       throw new Error('cancelled');
     } };
-    const session = new HarnessSession({ host: new Host(dir), config: config(true), provider });
+    const session = new HarnessSession({ host: new Host(dir), config: config('auto'), provider });
     const run = session.runTask('What is this?', () => {}, { images: [{ mediaType: 'image/png', data: 'c2VjcmV0' }] });
     await started;
     session.cancel();
@@ -316,7 +316,7 @@ test('automatic delegation follows combined tool policies and keeps recovery sna
     const calls: ChatRequest[] = [];
     const events: HarnessEvent[] = [];
     const provider: Provider = { id: 'test', label: 'test', async chat(req) { calls.push(req); return { text: 'Main answer.', toolCalls: [] }; } };
-    const session = new HarnessSession({ host: new Host(dir), config: config(true), provider });
+    const session = new HarnessSession({ host: new Host(dir), config: config('auto'), provider });
     const result = await session.runTask('Inspect', e => events.push(e));
     assert.equal(result.outcome, 'complete');
     // Union: agent.md grants read + subagent (delegate_task); restricted.md only adds read (already present)
@@ -340,7 +340,7 @@ test('in-flight automatic child preserves a provider-safe conversation snapshot'
       if (isChild(req)) { entered(); await gate; return { text: 'Child findings.', toolCalls: [] }; }
       return { text: 'Parent.', toolCalls: [] };
     } };
-    const session = new HarnessSession({ host: new Host(dir), config: config(true), provider });
+    const session = new HarnessSession({ host: new Host(dir), config: config('auto'), provider });
     const run = session.runTask('Investigate', () => {});
     await started;
     const snapshot = session.conversationSnapshot;
@@ -378,7 +378,7 @@ test('automatic and requested children forward streams and tools without leaking
       assert.ok(!req.messages.some(m => m.role === 'tool' && m.name === 'read_file'));
       return ++mainTurns === 1 ? { text: '', toolCalls: [delegation()] } : { text: 'Parent answer', toolCalls: [] };
     } };
-    const session = new HarnessSession({ host: new Host(dir), config: { ...config(true), stream: true, showThinking: true }, provider });
+    const session = new HarnessSession({ host: new Host(dir), config: { ...config('auto'), stream: true, showThinking: true }, provider });
     await session.runTask('Inspect', e => events.push(e));
     assert.equal(childRuns, 2);
     const child = events.filter(e => e.type === 'subagent-event');
@@ -407,7 +407,7 @@ test('cancelling a child after it streams prevents the parent model call', async
       await new Promise<void>(resolve => req.signal?.addEventListener('abort', () => resolve(), { once: true }));
       throw new Error('cancelled');
     } };
-    const session = new HarnessSession({ host: new Host(dir), config: { ...config(true), stream: true }, provider });
+    const session = new HarnessSession({ host: new Host(dir), config: { ...config('auto'), stream: true }, provider });
     const run = session.runTask('Inspect', e => events.push(e));
     await started;
     session.cancel();
@@ -415,5 +415,80 @@ test('cancelling a child after it streams prevents the parent model call', async
     assert.equal(calls, 1);
     assert.ok(events.some(e => e.type === 'subagent-event' && e.event.type === 'assistant-delta' && e.event.text === 'partial child response'));
     assert.ok(!JSON.stringify(session.conversationSnapshot).includes('partial child response'));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+
+test('child returns structured evidence including files read', async () => {
+  const dir = workspace('read, subagent');
+  try {
+    const events: HarnessEvent[] = [];
+    let childTurn = 0;
+    let parentTurn = 0;
+    const provider: Provider = { id: 'test', label: 'test', async chat(req) {
+      const isChildReq = isChild(req);
+      if (isChildReq) {
+        childTurn++;
+        if (childTurn === 1) {
+          // Child turn 1: read a file
+          return { text: '', toolCalls: [
+            { id: 'read1', name: 'read_file', arguments: JSON.stringify({ path: 'secret.txt' }) },
+          ], usage: { inputTokens: 10, outputTokens: 2 } };
+        }
+        // Child turn 2: after tool result, return findings
+        return { text: 'Found evidence in secret.txt.', toolCalls: [], usage: { inputTokens: 10, outputTokens: 5 } };
+      }
+      parentTurn++;
+      if (parentTurn === 1) {
+        // Parent turn 1: delegate
+        return { text: '', toolCalls: [delegation()], usage: { inputTokens: 1, outputTokens: 1 } };
+      }
+      // Parent turn 2: after child findings, finish
+      return { text: 'Parent done.', toolCalls: [], usage: { inputTokens: 2, outputTokens: 2 } };
+    } };
+    const session = new HarnessSession({ host: new Host(dir), config: config('auto'), provider });
+    const result = await session.runTask('Investigate.', e => events.push(e));
+    assert.equal(result.outcome, 'complete');
+    assert.equal(parentTurn, 2, 'exactly 2 parent turns');
+    const handoff = session.transcript.find(m => m.role === 'tool' && m.name === 'delegate_task')?.content ?? '';
+    assert.match(handoff, /Files read: secret\.txt/);
+    assert.match(handoff, /Subagent evidence/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('model-decides mode makes delegate_task available but does not auto-invoke', async () => {
+  const dir = workspace('read, subagent');
+  try {
+    let parentTurns = 0;
+    const provider: Provider = { id: 'test', label: 'test', async chat(req) {
+      const isChildReq = isChild(req);
+      if (isChildReq) {
+        assert.ok(false, 'child should not run automatically in model-decides mode');
+        return { text: 'unreachable', toolCalls: [], usage: { inputTokens: 0, outputTokens: 0 } };
+      }
+      parentTurns++;
+      if (parentTurns === 1) {
+        assert.ok(req.tools.some(t => t.name === 'delegate_task'), 'delegate_task should be available');
+        return { text: '', toolCalls: [delegation()], usage: { inputTokens: 1, outputTokens: 1 } };
+      }
+      return { text: 'Parent finished.', toolCalls: [], usage: { inputTokens: 2, outputTokens: 2 } };
+    } };
+    const session = new HarnessSession({ host: new Host(dir), config: config('model-decides'), provider });
+    const result = await session.runTask('Investigate.', () => {});
+    assert.equal(result.outcome, 'complete');
+    assert.equal(parentTurns, 2, 'exactly 2 parent turns: delegate + final');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('model-decides mode without delegation permission does not offer delegate_task', async () => {
+  const dir = workspace('read'); // no 'subagent' group
+  try {
+    const provider: Provider = { id: 'test', label: 'test', async chat(req) {
+      assert.ok(!req.tools.some(t => t.name === 'delegate_task'), 'delegate_task should NOT be available');
+      return { text: 'Done.', toolCalls: [], usage: { inputTokens: 1, outputTokens: 1 } };
+    } };
+    const session = new HarnessSession({ host: new Host(dir), config: config('model-decides'), provider });
+    const result = await session.runTask('Investigate.', () => {});
+    assert.equal(result.outcome, 'complete');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
