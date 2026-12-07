@@ -35,6 +35,13 @@ export interface BrowserInvocation {
   text: string;
 }
 
+/** Normalize an error into a clear message, handling undefined/null details. */
+function errorMessage(err: unknown): string {
+  if (err === undefined || err === null) return '(unknown error)';
+  if (err instanceof Error) return err.message || '(no error details available)';
+  return String(err) || '(no error details available)';
+}
+
 /** Bridge to VS Code's built-in browser tools (implemented in the vscode layer). */
 export interface BrowserToolInvoker {
   /** Names of the language model tools currently available in this host. */
@@ -97,6 +104,12 @@ export interface BrowserActionResult {
   note?: string;
   screenshot?: string; // base64, only for screenshot action
   error?: string;
+  /** The browser action that failed (navigate, click, type, …). Set on failures. */
+  action?: string;
+  /** The action target (selector, url, key, …). Set on failures. */
+  target?: string;
+  /** Whether the action can be retried with corrected parameters. */
+  retryable?: boolean;
 }
 
 type LogFn = (level: 'debug' | 'info' | 'warn' | 'error', message: string) => void;
@@ -159,7 +172,7 @@ export class BrowserManager {
       const result = await invoker.invoke(name, input);
       return result.text ?? '';
     } catch (err) {
-      throw new Error(`${name} failed: ${(err as Error).message}`);
+      throw new Error(`${name} failed: ${errorMessage(err)}`);
     }
   }
 
@@ -194,7 +207,11 @@ export class BrowserManager {
   }
 
   /** Build a failed action result with current page state where possible. */
-  private async failed(invoker: BrowserToolInvoker | undefined, error: string): Promise<BrowserActionResult> {
+  private async failed(
+    invoker: BrowserToolInvoker | undefined,
+    error: string,
+    options: { action?: string; target?: string; retryable?: boolean } = {},
+  ): Promise<BrowserActionResult> {
     let snapshot: BrowserSnapshot = { url: '', title: '', elements: [] };
     if (invoker && this.pageId) {
       try {
@@ -203,7 +220,16 @@ export class BrowserManager {
         /* keep the empty snapshot */
       }
     }
-    return { ok: false, url: snapshot.url, title: snapshot.title, elements: snapshot.elements, error };
+    return {
+      ok: false,
+      url: snapshot.url,
+      title: snapshot.title,
+      elements: snapshot.elements,
+      error,
+      action: options.action,
+      target: options.target,
+      retryable: options.retryable,
+    };
   }
 
   /** Navigate to a URL and return a snapshot. */
@@ -212,7 +238,7 @@ export class BrowserManager {
     try {
       invoker = await this.ensureStarted(log);
     } catch (err) {
-      return this.failed(undefined, (err as Error).message);
+      return this.failed(undefined, errorMessage(err));
     }
 
     try {
@@ -229,7 +255,11 @@ export class BrowserManager {
       const snapshot = await this.captureSnapshot(invoker, this.pageId, this.shortNote(text));
       return { ok: true, ...snapshot };
     } catch (err) {
-      return this.failed(invoker, (err as Error).message);
+      return this.failed(invoker, `navigate to ${url} failed: ${errorMessage(err)}`, {
+        action: 'navigate',
+        target: url,
+        retryable: true,
+      });
     }
   }
 
@@ -239,7 +269,7 @@ export class BrowserManager {
     try {
       invoker = await this.ensureStarted();
     } catch (err) {
-      return this.failed(undefined, (err as Error).message);
+      return this.failed(undefined, errorMessage(err));
     }
     if (!this.pageId) return this.failed(invoker, 'Navigate to a page before clicking.');
 
@@ -253,12 +283,19 @@ export class BrowserManager {
       } else if (x !== undefined && y !== undefined) {
         await this.runCode(invoker, this.pageId, `await page.mouse.click(${x}, ${y}); return { ok: true };`);
       } else {
-        return this.failed(invoker, 'click requires a selector or x/y coordinates');
+        return this.failed(invoker, 'click requires a selector or x/y coordinates', {
+          action: 'click',
+          retryable: false,
+        });
       }
       const snapshot = await this.captureSnapshot(invoker, this.pageId);
       return { ok: true, ...snapshot };
     } catch (err) {
-      return this.failed(invoker, `click failed: ${(err as Error).message}`);
+      return this.failed(invoker, `click failed: ${errorMessage(err)}`, {
+        action: 'click',
+        target: selector ?? `${x},${y}`,
+        retryable: true,
+      });
     }
   }
 
@@ -268,7 +305,7 @@ export class BrowserManager {
     try {
       invoker = await this.ensureStarted();
     } catch (err) {
-      return this.failed(undefined, (err as Error).message);
+      return this.failed(undefined, errorMessage(err));
     }
     if (!this.pageId) return this.failed(invoker, 'Navigate to a page before typing.');
 
@@ -281,7 +318,11 @@ export class BrowserManager {
       const snapshot = await this.captureSnapshot(invoker, this.pageId);
       return { ok: true, ...snapshot };
     } catch (err) {
-      return this.failed(invoker, `type(${selector}) failed: ${(err as Error).message}`);
+      return this.failed(invoker, `type(${selector}) failed: ${errorMessage(err)}`, {
+        action: 'type',
+        target: selector,
+        retryable: true,
+      });
     }
   }
 
@@ -291,7 +332,7 @@ export class BrowserManager {
     try {
       invoker = await this.ensureStarted();
     } catch (err) {
-      return this.failed(undefined, (err as Error).message);
+      return this.failed(undefined, errorMessage(err));
     }
     if (!this.pageId) return this.failed(invoker, 'Navigate to a page before pressing keys.');
 
@@ -307,7 +348,11 @@ export class BrowserManager {
       const snapshot = await this.captureSnapshot(invoker, this.pageId);
       return { ok: true, ...snapshot };
     } catch (err) {
-      return this.failed(invoker, `press_key(${key}) failed: ${(err as Error).message}`);
+      return this.failed(invoker, `press_key(${key}) failed: ${errorMessage(err)}`, {
+        action: 'press_key',
+        target: key,
+        retryable: true,
+      });
     }
   }
 
@@ -317,7 +362,7 @@ export class BrowserManager {
     try {
       invoker = await this.ensureStarted();
     } catch (err) {
-      return this.failed(undefined, (err as Error).message);
+      return this.failed(undefined, errorMessage(err));
     }
     if (!this.pageId) return this.failed(invoker, 'Navigate to a page before scrolling.');
 
@@ -328,14 +373,21 @@ export class BrowserManager {
       } else if (x !== undefined && y !== undefined) {
         code += `await page.mouse.move(${x}, ${y});\n`;
       } else {
-        return this.failed(invoker, 'scroll requires a selector or x/y coordinates');
+        return this.failed(invoker, 'scroll requires a selector or x/y coordinates', {
+          action: 'scroll',
+          retryable: false,
+        });
       }
       code += `await page.mouse.wheel(${dx}, ${dy}); return { ok: true };`;
       await this.runCode(invoker, this.pageId, code);
       const snapshot = await this.captureSnapshot(invoker, this.pageId);
       return { ok: true, ...snapshot };
     } catch (err) {
-      return this.failed(invoker, `scroll failed: ${(err as Error).message}`);
+      return this.failed(invoker, `scroll failed: ${errorMessage(err)}`, {
+        action: 'scroll',
+        target: selector ?? `${x},${y}`,
+        retryable: true,
+      });
     }
   }
 
@@ -345,7 +397,7 @@ export class BrowserManager {
     try {
       invoker = await this.ensureStarted();
     } catch (err) {
-      return this.failed(undefined, (err as Error).message);
+      return this.failed(undefined, errorMessage(err));
     }
     if (!this.pageId) return this.failed(invoker, 'Navigate to a page before waiting.');
 
@@ -360,12 +412,19 @@ export class BrowserManager {
       } else if (ms) {
         await this.runCode(invoker, this.pageId, `await page.waitForTimeout(${ms}); return { ok: true };`);
       } else {
-        return this.failed(invoker, 'wait_for requires a selector or ms timeout');
+        return this.failed(invoker, 'wait_for requires a selector or ms timeout', {
+          action: 'wait_for',
+          retryable: false,
+        });
       }
       const snapshot = await this.captureSnapshot(invoker, this.pageId);
       return { ok: true, ...snapshot };
     } catch (err) {
-      return this.failed(invoker, `wait_for failed: ${(err as Error).message}`);
+      return this.failed(invoker, `wait_for failed: ${errorMessage(err)}`, {
+        action: 'wait_for',
+        target: selector ?? String(ms),
+        retryable: true,
+      });
     }
   }
 
@@ -375,7 +434,7 @@ export class BrowserManager {
     try {
       invoker = await this.ensureStarted();
     } catch (err) {
-      return this.failed(undefined, (err as Error).message);
+      return this.failed(undefined, errorMessage(err));
     }
     if (!this.pageId) return this.failed(invoker, 'Navigate to a page before taking a snapshot.');
 
@@ -384,7 +443,10 @@ export class BrowserManager {
       const snapshot = await this.captureSnapshot(invoker, this.pageId, note);
       return { ok: true, ...snapshot };
     } catch (err) {
-      return this.failed(invoker, (err as Error).message);
+      return this.failed(invoker, `get_snapshot failed: ${errorMessage(err)}`, {
+        action: 'get_snapshot',
+        retryable: true,
+      });
     }
   }
 
@@ -394,7 +456,7 @@ export class BrowserManager {
     try {
       invoker = await this.ensureStarted();
     } catch (err) {
-      return this.failed(undefined, (err as Error).message);
+      return this.failed(undefined, errorMessage(err));
     }
     if (!this.pageId) return this.failed(invoker, 'Navigate to a page before taking a screenshot.');
 
@@ -407,7 +469,10 @@ export class BrowserManager {
       const snapshot = await this.captureSnapshot(invoker, this.pageId);
       return { ok: true, ...snapshot, screenshot: typeof base64 === 'string' ? base64 : String(base64) };
     } catch (err) {
-      return this.failed(invoker, `screenshot failed: ${(err as Error).message}`);
+      return this.failed(invoker, `screenshot failed: ${errorMessage(err)}`, {
+        action: 'screenshot',
+        retryable: true,
+      });
     }
   }
 
@@ -539,28 +604,31 @@ export const browserTool: Tool<BrowserToolArgs> = {
       return fail('Browser automation is not available in this environment.', 'browser unavailable');
     }
 
-    // Respect browsePolicy: deny-all blocks, ask always prompts, auto-safe
-    // prompts for navigation and form-submitting actions only.
+    // Respect browsePolicy:
+    //   deny-all   – block every browser action
+    //   ask        – prompt before state-changing actions (navigate, click,
+    //                type, press_key) which could be destructive
+    //   auto-safe  – automatically approve routine browser actions without
+    //                per-action prompts (default)
+    const policy = ctx.config.browsePolicy ?? 'auto-safe';
+    if (policy === 'deny-all') {
+      return fail('Browser automation is disabled by browsePolicy (deny-all).', 'browser disabled', { disabled: true });
+    }
     const stateChanging = args.action === 'navigate' || args.action === 'click' || args.action === 'type' || args.action === 'press_key';
-    if (stateChanging) {
-      const policy = ctx.config.browsePolicy ?? 'auto-safe';
-      if (policy === 'deny-all') {
-        return fail('Browser automation is disabled by browsePolicy (deny-all).', 'browser disabled', { disabled: true });
-      }
-      if (policy === 'ask' || policy === 'auto-safe') {
-        const target = args.url ?? args.selector ?? args.key ?? args.text ?? args.action;
-        const detail = `Action: ${args.action}\nTarget: ${String(target).slice(0, 200)}`;
-        const decision = await ctx.approval({
-          kind: 'navigate',
-          title: `Browser: ${args.action}`,
-          detail,
-          command: args.url,
-        });
-        if (decision === 'reject') {
-          return fail('User rejected browser action.', 'rejected by user', { rejected: true });
-        }
+    if (policy === 'ask' && stateChanging) {
+      const target = args.url ?? args.selector ?? args.key ?? args.text ?? args.action;
+      const detail = `Action: ${args.action}\nTarget: ${String(target).slice(0, 200)}`;
+      const decision = await ctx.approval({
+        kind: 'navigate',
+        title: `Browser: ${args.action}`,
+        detail,
+        command: args.url,
+      });
+      if (decision === 'reject') {
+        return fail('User rejected browser action.', 'rejected by user', { rejected: true });
       }
     }
+    // auto-safe: routine browser actions proceed without per-action approval.
 
     if (ctx.signal?.aborted) {
       return fail('Cancelled before running browser action.', 'cancelled', { cancelled: true });
@@ -593,7 +661,7 @@ export const browserTool: Tool<BrowserToolArgs> = {
           return fail(`Unknown action: ${args.action}.`, 'bad arguments');
       }
     } catch (err) {
-      return fail(`Browser action failed: ${(err as Error).message}.`, 'browser error');
+      return fail(`Browser action failed: ${errorMessage(err)}.`, 'browser error');
     }
   },
 };
