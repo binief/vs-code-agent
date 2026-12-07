@@ -252,3 +252,79 @@ test('browserTool blocks all actions under deny-all policy', async () => {
   assert.match(String(result.summary ?? ''), /browser disabled/i);
   assert.equal(state.prompts, 0, 'deny-all should not prompt');
 });
+
+test('browserTool.run navigate failure returns actionable content and meta', async () => {
+  class FailingInvoker extends FakeInvoker {
+    override async invoke(name: string, input: Record<string, unknown>): Promise<BrowserInvocation> {
+      if (name === 'navigate_page') throw new Error('net::ERR_NAME_NOT_RESOLVED');
+      return super.invoke(name, input);
+    }
+  }
+  const invoker = new FailingInvoker();
+  const manager = new BrowserManager(invoker);
+  await manager.navigate('http://example.com/'); // establish page
+
+  const ctx = {
+    host: { browser: manager, log: () => {} },
+    config: { browsePolicy: 'auto-safe' },
+    signal: undefined,
+    approval: async () => 'apply',
+  } as unknown as Parameters<typeof browserTool.run>[1];
+
+  const result = await browserTool.run({ action: 'navigate', url: 'http://bad-example.invalid/' }, ctx);
+
+  assert.equal(result.ok, false);
+  assert.match(String(result.content ?? ''), /net::ERR_NAME_NOT_RESOLVED/);
+  assert.match(String(result.content ?? ''), /retry/);
+  assert.match(String(result.summary ?? ''), /browser error/);
+  assert.equal(result.meta?.action, 'navigate');
+  assert.equal(result.meta?.target, 'http://bad-example.invalid/');
+  assert.equal(result.meta?.retryable, true);
+});
+
+test('browserTool.run click failure with undefined error produces clear content', async () => {
+  class UndefinedErrInvoker extends FakeInvoker {
+    override async invoke(name: string, input: Record<string, unknown>): Promise<BrowserInvocation> {
+      if (name === 'click_element') throw undefined;
+      return super.invoke(name, input);
+    }
+  }
+  const invoker = new UndefinedErrInvoker();
+  const manager = new BrowserManager(invoker);
+  await manager.navigate('http://example.com/');
+
+  const ctx = {
+    host: { browser: manager, log: () => {} },
+    config: { browsePolicy: 'auto-safe' },
+    signal: undefined,
+    approval: async () => 'apply',
+  } as unknown as Parameters<typeof browserTool.run>[1];
+
+  const result = await browserTool.run({ action: 'click', selector: '[data-cdh-ref="x"]' }, ctx);
+
+  assert.equal(result.ok, false);
+  assert.match(String(result.content ?? ''), /click/);
+  assert.match(String(result.content ?? ''), /unknown error/);
+  assert.equal(result.meta?.action, 'click');
+  assert.equal(result.meta?.retryable, true);
+});
+
+test('browserTool.run non-retryable failure does not suggest retry', async () => {
+  const invoker = new FakeInvoker();
+  const manager = new BrowserManager(invoker);
+  await manager.navigate('http://example.com/');
+
+  const ctx = {
+    host: { browser: manager, log: () => {} },
+    config: { browsePolicy: 'auto-safe' },
+    signal: undefined,
+    approval: async () => 'apply',
+  } as unknown as Parameters<typeof browserTool.run>[1];
+
+  // click without selector or coordinates -> non-retryable
+  const result = await browserTool.run({ action: 'click' }, ctx);
+
+  assert.equal(result.ok, false);
+  assert.match(String(result.content ?? ''), /click/);
+  assert.equal(result.meta?.retryable, false);
+});
