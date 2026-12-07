@@ -2,8 +2,10 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   BrowserManager,
+  browserTool,
   REQUIRED_BROWSER_TOOL_NAMES,
   type BrowserInvocation,
+  type BrowserToolArgs,
   type BrowserToolInvoker,
 } from '../core/tools/browserTool';
 
@@ -127,4 +129,126 @@ test('browser manager reports a clear error when built-in browser tools are miss
   assert.equal(result.ok, false);
   assert.match(result.error ?? '', /built-in browser tools are not available/i);
   assert.match(result.error ?? '', /workbench\.browser\.enableChatTools/);
+});
+
+test('browser manager action failures carry action, target, and retryable context', async () => {
+  class FailingInvoker extends FakeInvoker {
+    override async invoke(name: string, input: Record<string, unknown>): Promise<BrowserInvocation> {
+      if (name === 'navigate_page') throw new Error('net::ERR_NAME_NOT_RESOLVED');
+      return super.invoke(name, input);
+    }
+  }
+  const invoker = new FailingInvoker();
+  const manager = new BrowserManager(invoker);
+
+  // First navigate establishes the page; second hits navigate_page and fails.
+  await manager.navigate('http://example.com/');
+  const result = await manager.navigate('http://bad-example.invalid/');
+
+  assert.equal(result.ok, false);
+  assert.match(String(result.error ?? ''), /navigate to http:\/\/bad-example\.invalid\/ failed:/);
+  assert.equal(result.action, 'navigate');
+  assert.equal(result.target, 'http://bad-example.invalid/');
+  assert.equal(result.retryable, true);
+});
+
+test('browser manager click failures carry action and target context', async () => {
+  class FailingInvoker extends FakeInvoker {
+    override async invoke(name: string, input: Record<string, unknown>): Promise<BrowserInvocation> {
+      if (name === 'click_element') throw new Error('Element not found');
+      return super.invoke(name, input);
+    }
+  }
+  const invoker = new FailingInvoker();
+  const manager = new BrowserManager(invoker);
+  await manager.navigate('http://example.com/');
+
+  const result = await manager.click('[data-cdh-ref="missing"]');
+
+  assert.equal(result.ok, false);
+  assert.match(String(result.error ?? ''), /click failed:/);
+  assert.equal(result.action, 'click');
+  assert.equal(result.target, '[data-cdh-ref="missing"]');
+  assert.equal(result.retryable, true);
+});
+
+test('browser manager click without selector or coordinates reports non-retryable failure', async () => {
+  const invoker = new FakeInvoker();
+  const manager = new BrowserManager(invoker);
+  await manager.navigate('http://example.com/');
+
+  const result = await manager.click(undefined, undefined, undefined);
+
+  assert.equal(result.ok, false);
+  assert.match(String(result.error ?? ''), /click requires a selector or x\/y coordinates/);
+  assert.equal(result.action, 'click');
+  assert.equal(result.retryable, false);
+});
+
+test('browser manager failures with undefined error details produce a clear message', async () => {
+  class UndefinedErrInvoker extends FakeInvoker {
+    override async invoke(name: string, input: Record<string, unknown>): Promise<BrowserInvocation> {
+      if (name === 'type_in_page') throw undefined;
+      return super.invoke(name, input);
+    }
+  }
+  const invoker = new UndefinedErrInvoker();
+  const manager = new BrowserManager(invoker);
+  await manager.navigate('http://example.com/');
+
+  const result = await manager.type('#search', 'hello');
+
+  assert.equal(result.ok, false);
+  assert.match(String(result.error ?? ''), /type\(#search\) failed:/);
+  assert.equal(result.action, 'type');
+  assert.equal(result.target, '#search');
+});
+
+test('browserTool requires approval under ask policy for state-changing actions', async () => {
+  const state = { prompts: 0 };
+  const ctx = {
+    host: { browser: new BrowserManager(new FakeInvoker()), log: () => {} },
+    config: { browsePolicy: 'ask' },
+    signal: undefined,
+    approval: async () => { state.prompts++; return 'apply'; },
+  } as unknown as Parameters<typeof browserTool.run>[1];
+  const args: BrowserToolArgs = { action: 'navigate', url: 'http://example.com/' };
+
+  const result = await browserTool.run(args, ctx);
+
+  assert.equal(result.ok, true);
+  assert.equal(state.prompts, 1, 'ask policy should prompt once per state-changing action');
+});
+
+test('browserTool does not prompt under auto-safe policy (default)', async () => {
+  const state = { prompts: 0 };
+  const ctx = {
+    host: { browser: new BrowserManager(new FakeInvoker()), log: () => {} },
+    config: { browsePolicy: 'auto-safe' },
+    signal: undefined,
+    approval: async () => { state.prompts++; return 'apply'; },
+  } as unknown as Parameters<typeof browserTool.run>[1];
+  const args: BrowserToolArgs = { action: 'navigate', url: 'http://example.com/' };
+
+  const result = await browserTool.run(args, ctx);
+
+  assert.equal(result.ok, true);
+  assert.equal(state.prompts, 0, 'auto-safe should not prompt for routine navigation');
+});
+
+test('browserTool blocks all actions under deny-all policy', async () => {
+  const state = { prompts: 0 };
+  const ctx = {
+    host: { browser: new BrowserManager(new FakeInvoker()), log: () => {} },
+    config: { browsePolicy: 'deny-all' },
+    signal: undefined,
+    approval: async () => { state.prompts++; return 'apply'; },
+  } as unknown as Parameters<typeof browserTool.run>[1];
+  const args: BrowserToolArgs = { action: 'navigate', url: 'http://example.com/' };
+
+  const result = await browserTool.run(args, ctx);
+
+  assert.equal(result.ok, false);
+  assert.match(String(result.summary ?? ''), /browser disabled/i);
+  assert.equal(state.prompts, 0, 'deny-all should not prompt');
 });
