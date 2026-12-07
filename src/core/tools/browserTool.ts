@@ -1,4 +1,4 @@
-import { fail, type Tool } from '../types';
+import { fail, type Tool, type ToolResult } from '../types';
 
 // `window` and `document` are referenced inside page.evaluate() callbacks,
 // which run in the browser context, not the Node.js context.
@@ -640,23 +640,23 @@ export const browserTool: Tool<BrowserToolArgs> = {
       switch (args.action) {
         case 'navigate':
           if (!args.url) return fail('"url" is required for navigate.', 'bad arguments');
-          return await browser.navigate(args.url, log);
+          return await browserToolResult(browser.navigate(args.url, log));
         case 'click':
-          return await browser.click(args.selector, args.x, args.y);
+          return await browserToolResult(browser.click(args.selector, args.x, args.y));
         case 'type':
           if (!args.selector || args.text === undefined) return fail('"selector" and "text" are required for type.', 'bad arguments');
-          return await browser.type(args.selector, args.text);
+          return await browserToolResult(browser.type(args.selector, args.text));
         case 'press_key':
           if (!args.key) return fail('"key" is required for press_key.', 'bad arguments');
-          return await browser.pressKey(args.key, args.selector);
+          return await browserToolResult(browser.pressKey(args.key, args.selector));
         case 'scroll':
-          return await browser.scroll(args.selector, args.x, args.y, args.dx ?? 0, args.dy ?? 300);
+          return await browserToolResult(browser.scroll(args.selector, args.x, args.y, args.dx ?? 0, args.dy ?? 300));
         case 'wait_for':
-          return await browser.waitFor(args.selector, args.ms);
+          return await browserToolResult(browser.waitFor(args.selector, args.ms));
         case 'get_snapshot':
-          return await browser.getSnapshot();
+          return await browserToolResult(browser.getSnapshot());
         case 'screenshot':
-          return await browser.screenshot(args.fullPage ?? false);
+          return await browserToolResult(browser.screenshot(args.fullPage ?? false));
         default:
           return fail(`Unknown action: ${args.action}.`, 'bad arguments');
       }
@@ -665,3 +665,16 @@ export const browserTool: Tool<BrowserToolArgs> = {
     }
   },
 };
+
+/** Convert a BrowserActionResult into a ToolResult, surfacing actionable feedback on failure. */
+async function browserToolResult(promise: Promise<BrowserActionResult>): Promise<ToolResult> {
+  const result = await promise;
+  if (result.ok) return result as unknown as ToolResult;
+  const target = result.target ? ` (target: ${result.target})` : '';
+  const hint = result.retryable ? ' You can retry with corrected parameters.' : '';
+  return fail(
+    `Browser action "${result.action ?? 'unknown'}"${target} failed: ${result.error ?? '(unknown error)'}${hint}`,
+    'browser error',
+    { action: result.action, target: result.target, retryable: result.retryable }
+  );
+}
