@@ -992,7 +992,7 @@ Guidelines:
       const resolved = resolveAgentToolPolicy(selected, policySpecs);
       const toolPolicy = { ...resolved, tools: resolved.tools.filter((spec) => {
         if (this.deps.delegated && !this.deps.delegated.allowed.has(spec.name)) return false;
-        if (spec.name === DELEGATE_TOOL.name) return !this.deps.delegated && this.deps.config.subagentsEnabled === true;
+        if (spec.name === DELEGATE_TOOL.name) return !this.deps.delegated && this.deps.config.subagentsEnabled !== false;
         return this.registry.has(spec.name);
       }) };
       // When task list enforcement is enabled, always make task_list available
@@ -1038,11 +1038,12 @@ Guidelines:
 
       this.lastSystemPrompt = system;
 
-      // Enabling subagents requests one automatic read-only investigation for
-      // every parent task. Never bypass the agent-file permission ceiling, and
-      // never recursively start one for a delegated child. This is a synthetic
-      // tool call, not a claim that the parent model chose to delegate.
-      if (!this.deps.delegated && this.deps.config.subagentsEnabled && !signal.aborted) {
+      // `'auto'` requests one automatic read-only investigation for every
+      // parent task. `'model-decides'` leaves `delegate_task` available as a
+      // normal tool instead. Never bypass the agent-file permission ceiling,
+      // and never recursively start one for a delegated child. This is a
+      // synthetic tool call, not a claim that the parent model chose to delegate.
+      if (!this.deps.delegated && this.deps.config.subagentsEnabled === 'auto' && !signal.aborted) {
         if (!allowedToolNames.has(DELEGATE_TOOL.name)) {
           onEvent({ type: 'notice', level: 'warn', message: SUBAGENT_SKIPPED_NOTICE });
         } else {
@@ -1583,31 +1584,7 @@ Guidelines:
     onEvent: (event: HarnessEvent) => void,
     options?: TaskOptions,
   ): Promise<TaskResult> {
-    // Discover all agent files once so we can filter by role per stage.
     const host = this.deps.host;
-    let allAgentFiles: ReturnType<typeof discoverAgentFiles>;
-    try {
-      allAgentFiles = discoverAgentFiles({
-        root: host.workspaceRoot,
-        config: this.deps.config.agentFiles,
-        focusPaths: [],
-      });
-    } catch (err) {
-      host.log('warn', `agent instruction discovery failed for stages: ${(err as Error).message}`);
-      allAgentFiles = {
-        enabled: this.deps.config.agentFiles.enabled,
-        root: host.workspaceRoot,
-        names: this.deps.config.agentFiles.names,
-        patterns: this.deps.config.agentFiles.patterns,
-        scanNested: this.deps.config.agentFiles.scanNested,
-        maxDepth: this.deps.config.agentFiles.maxDepth,
-        includeUser: this.deps.config.agentFiles.includeUser,
-        userPath: this.deps.config.agentFiles.userPath,
-        files: [],
-        skipped: [{ path: '(discovery)', reason: (err as Error).message }],
-        totalBytes: 0,
-      };
-    }
 
     // The user's prompt seeds stage 1; subsequent stages receive the prior
     // stage's assistant output as their input.
@@ -1617,27 +1594,50 @@ Guidelines:
     // Preserve the user's manual agent selection (pinned files) so it is
     // intersected with each stage's role filter. When the user has pinned
     // specific files, only those that also match the stage role are used.
-    // The selection is applied to the discovered files BEFORE role filtering
-    // so that only currently selected agent files are ever considered — not
-    // every agent file found in the configured path.
     const originalSelection = this.deps.agentSelection;
     const userSet = originalSelection && originalSelection.length > 0
       ? new Set(originalSelection.map((p) => toPosix(p.trim()).replace(/^\.\//, '')))
       : undefined;
 
-    // Limit the discovered files to the user's current selection. When no
-    // selection is pinned, every discovered file is eligible.
-    const eligibleFiles = userSet
-      ? allAgentFiles.files.filter((f) =>
-          userSet.has(toPosix(f.displayPath).replace(/^\.\//, '')) ||
-          userSet.has(toPosix(f.path).replace(/^\.\//, '')),
-        )
-      : allAgentFiles.files;
-
     try {
       for (let i = 0; i < stages.length; i++) {
         const stage = stages[i];
         const isLast = i === stages.length - 1;
+
+        // Re-discover agent files for every stage so edits to instruction
+        // files mid-pipeline are visible to later stages.
+        let allAgentFiles: ReturnType<typeof discoverAgentFiles>;
+        try {
+          allAgentFiles = discoverAgentFiles({
+            root: host.workspaceRoot,
+            config: this.deps.config.agentFiles,
+            focusPaths: [],
+          });
+        } catch (err) {
+          host.log('warn', `agent instruction discovery failed for stage "${stage.role}": ${(err as Error).message}`);
+          allAgentFiles = {
+            enabled: this.deps.config.agentFiles.enabled,
+            root: host.workspaceRoot,
+            names: this.deps.config.agentFiles.names,
+            patterns: this.deps.config.agentFiles.patterns,
+            scanNested: this.deps.config.agentFiles.scanNested,
+            maxDepth: this.deps.config.agentFiles.maxDepth,
+            includeUser: this.deps.config.agentFiles.includeUser,
+            userPath: this.deps.config.agentFiles.userPath,
+            files: [],
+            skipped: [{ path: '(discovery)', reason: (err as Error).message }],
+            totalBytes: 0,
+          };
+        }
+
+        // Limit the discovered files to the user's current selection. When no
+        // selection is pinned, every discovered file is eligible.
+        const eligibleFiles = userSet
+          ? allAgentFiles.files.filter((f) =>
+              userSet.has(toPosix(f.displayPath).replace(/^\.\//, '')) ||
+              userSet.has(toPosix(f.path).replace(/^\.\//, '')),
+            )
+          : allAgentFiles.files;
 
         // Indicate which agent is currently active in the chat view.
         onEvent({
@@ -1865,7 +1865,7 @@ ${currentPrompt}`
       return finish({ ok: false, content: `Tool "${call.name}" is not allowed by the selected agent tool policy or is unavailable.`, summary: 'tool not allowed' });
     }
     if (call.name === DELEGATE_TOOL.name) {
-      if (this.deps.config.subagentsEnabled !== true || this.deps.delegated) {
+      if (this.deps.config.subagentsEnabled === false || this.deps.delegated) {
         return finish({ ok: false, content: SUBAGENT_DISABLED, summary: 'subagent disabled' });
       }
       let args: Record<string, unknown>;
@@ -1886,6 +1886,10 @@ ${currentPrompt}`
       const abortChild = () => child.cancel();
       signal.addEventListener('abort', abortChild, { once: true });
       const issues: string[] = [];
+      const filesRead: string[] = [];
+      const searchQueries: string[] = [];
+      const evidenceQuotes: string[] = [];
+      const toolArgs = new Map<string, Record<string, unknown>>();
       const delegation = ++this.subagentSequence;
       onEvent({ type: 'notice', level: 'info', message: 'Subagent started a read-only investigation with separate context.' });
       onEvent({ type: 'subagent-progress' });
@@ -1907,6 +1911,26 @@ ${currentPrompt}`
               event.type === 'thinking' || event.type === 'tool-start' || event.type === 'tool-end' || event.type === 'notice') {
             onEvent({ type: 'subagent-event', id: call.id, delegation, event });
           }
+          // Capture tool arguments at start so we can report structured evidence at end.
+          if (event.type === 'tool-start' && typeof event.args === 'object' && event.args !== null) {
+            toolArgs.set(event.id, event.args as Record<string, unknown>);
+          }
+          // Collect structured evidence from successful read-only tool calls.
+          if (event.type === 'tool-end' && event.ok) {
+            const args = toolArgs.get(event.id);
+            if (event.name === 'read_file' && args && typeof args.path === 'string') {
+              if (!filesRead.includes(args.path)) filesRead.push(args.path);
+            } else if (event.name === 'read_file' && event.relPath && !filesRead.includes(event.relPath)) {
+              filesRead.push(event.relPath);
+            }
+            if (event.name === 'search_text' && args && typeof args.pattern === 'string') {
+              if (!searchQueries.includes(args.pattern)) searchQueries.push(args.pattern);
+            }
+            if (event.name === 'read_file' && typeof event.detail === 'string' && event.detail.length > 0) {
+              const quote = event.detail.slice(0, 200);
+              if (quote && !evidenceQuotes.includes(quote)) evidenceQuotes.push(quote);
+            }
+          }
         });
         this.cumulativeUsage = mergeUsage(this.cumulativeUsage, result.usage);
         onEvent({ type: 'usage', step, usage: result.usage, cumulative: { ...this.cumulativeUsage } });
@@ -1916,12 +1940,22 @@ ${currentPrompt}`
         const answer = history.slice(afterTool + 1).filter((message) => message.role === 'assistant' && !message.toolCalls?.length)
           .map((message) => message.content.trim()).filter(Boolean).join('\n\n');
         const issueText = issues.length ? `\nSubagent warnings or failed tools:\n${issues.map((issue) => `- ${issue}`).join('\n')}` : '';
+        // Build a structured evidence block so the parent can verify findings
+        // without relying solely on the child's summary.
+        const evidenceLines: string[] = [];
+        if (filesRead.length) evidenceLines.push(`Files read: ${filesRead.join(', ')}`);
+        if (searchQueries.length) evidenceLines.push(`Search queries: ${searchQueries.join(', ')}`);
+        if (evidenceQuotes.length) {
+          evidenceLines.push('Evidence quotes:');
+          for (const quote of evidenceQuotes) evidenceLines.push(`- ${quote}`);
+        }
+        const evidenceBlock = evidenceLines.length ? `\n\nSubagent evidence:\n${evidenceLines.join('\n')}` : '';
         if (signal.aborted) return finish({ ok: false, content: 'Subagent cancelled.', summary: 'subagent cancelled' });
         if (result.outcome !== 'complete') {
-          return finish({ ok: false, content: `Subagent ${result.outcome}: ${result.summary}${answer ? `\nPartial response (not a completed handoff):\n${answer}` : ''}${issueText}`, summary: `subagent ${result.outcome}` });
+          return finish({ ok: false, content: `Subagent ${result.outcome}: ${result.summary}${answer ? `\nPartial response (not a completed handoff):\n${answer}` : ''}${issueText}${evidenceBlock}`, summary: `subagent ${result.outcome}` });
         }
-        if (!answer) return finish({ ok: false, content: `Subagent returned no final findings.${issueText}`, summary: 'empty subagent response' });
-        return finish({ ok: true, content: `Subagent findings (unverified handoff):\n${answer}${issueText}`, summary: issues.length ? 'subagent finished with warnings' : 'subagent finished' });
+        if (!answer) return finish({ ok: false, content: `Subagent returned no final findings.${issueText}${evidenceBlock}`, summary: 'empty subagent response' });
+        return finish({ ok: true, content: `Subagent findings (unverified handoff):\n${answer}${issueText}${evidenceBlock}`, summary: issues.length ? 'subagent finished with warnings' : 'subagent finished' });
       } finally {
         signal.removeEventListener('abort', abortChild);
       }

@@ -288,10 +288,19 @@ instructions alone do not enforce read-only access. In particular, a list that i
 
 ### Optional read-only subagents
 
-Subagents are **off by default**. In the chat panel, click **Settings** (sliders icon), enable
-**Run a read-only subagent for every task**, and save. The same switch is available as `codingHarness.subagents.enabled`
-in VS Code Settings. Also explicitly allow `subagent` (or `delegate_task`) alongside the read/search
-tools in the selected agent file's YAML:
+Subagents are configured with `codingHarness.subagents.enabled` in VS Code Settings (also settable
+from the chat panel Settings). Three modes are available:
+
+- **`off`** (default): Subagents are disabled. The `delegate_task` tool is not available.
+- **`auto`**: Before every parent task, the harness automatically starts a read-only subagent to
+  investigate the user's request. The child runs before the main agent sees the request and returns
+  findings as a tool result. Use this when you want systematic pre-investigation on every task.
+- **`model-decides`**: The `delegate_task` tool is exposed to the model as a normal tool. The model
+  chooses when to delegate; no automatic subagent runs. Use this to delegate only when the model
+  judges investigation to be worthwhile.
+
+In every mode, explicitly allow `subagent` (or `delegate_task`) alongside the read/search tools in the
+selected agent file's YAML:
 
 ```yaml
 ---
@@ -300,13 +309,11 @@ tools: [read, search, edit, execute, subagent]
 ```
 
 Every selected file that declares tools must permit delegation: their permissions still intersect.
-When enabled, the harness automatically attempts a read-only subagent **before every parent task**,
-including simple questions, without waiting for the model to choose delegation. If the selected policy
-forbids delegation or provides no permitted read-only tools, or the child fails, a warning is shown and
-the main agent continues without a successful handoff. Cancellation stops the task rather than falling
-back. This does not grant any new tools: malformed policies still fail closed. The parent may also
-choose additional delegations, and can still use its own permitted read/search tools. Starting a child
-cannot guarantee that its model actually searches or produces useful findings.
+If the selected policy forbids delegation or provides no permitted read-only tools, or the child fails,
+a warning is shown and the main agent continues without a successful handoff. Cancellation stops the
+task rather than falling back. This does not grant any new tools: malformed policies still fail closed.
+The parent may also choose additional delegations, and can still use its own permitted read/search
+tools. Starting a child cannot guarantee that its model actually searches or produces useful findings.
 
 Each call runs a separate, sequential subagent conversation with the same model, workspace and selected
 instruction snapshot. The automatic child receives the current user request, but not parent chat history
@@ -315,16 +322,18 @@ or attached images; it is told when images were omitted. Only permitted built-in
 commands, use MCP, open files in the editor, or delegate again. Its file access follows the existing
 workspace and outside-workspace settings.
 
-Only the child’s final findings and any warnings are sent back to the main model. During a task,
-the panel shows clearly labeled subagent responses, thinking (when provided and enabled), tool calls,
-results, and notices alongside the `delegate_task` card and activity strip. These child details are
-**temporary**: they are not saved or exported and disappear when the chat is reloaded. The panel keeps
-the most recent 120 child items, truncating unusually long details; the final handoff remains in the
-main chat. Child model usage is included in the session total. Cancellation of the main task also cancels the child, subject to the provider
-honoring cancellation. These findings are unverified and may omit or misstate details; the main agent
-should inspect evidence when necessary. An extra model call on every task can increase time and cost;
-it does not shrink existing main history. The offline mock planner can receive an automatic task but
-is not a language model and does not autonomously decide to delegate.
+Only the child’s final findings and any warnings are sent back to the main model. The child's result
+includes structured evidence — files read, search queries, and short evidence quotes — so the parent
+can verify findings without relying solely on the child's summary. During a task, the panel shows
+clearly labeled subagent responses, thinking (when provided and enabled), tool calls, results, and
+notices alongside the `delegate_task` card and activity strip. These child details are **temporary**:
+they are not saved or exported and disappear when the chat is reloaded. The panel keeps the most recent
+120 child items, truncating unusually long details; the final handoff remains in the main chat. Child
+model usage is included in the session total. Cancellation of the main task also cancels the child,
+subject to the provider honoring cancellation. These findings are unverified and may omit or misstate
+details; the main agent should inspect evidence when necessary. An extra model call on every task can
+increase time and cost; it does not shrink existing main history. The offline mock planner can receive
+an automatic task but is not a language model and does not autonomously decide to delegate.
 
 If saving these panel settings reports that a `codingHarness` setting is not registered, stop or finish
 any running task and run **Developer: Reload Window**, then try again. VS Code may not yet have loaded

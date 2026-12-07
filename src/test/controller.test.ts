@@ -391,7 +391,9 @@ test('subagents setting is off by default and follows VS Code configuration', ()
   try {
     assert.equal(controller.readConfig().subagentsEnabled, false);
     settings['subagents.enabled'] = true;
-    assert.equal(controller.readConfig().subagentsEnabled, true);
+    assert.equal(controller.readConfig().subagentsEnabled, 'auto');
+    settings['subagents.enabled'] = 'model-decides';
+    assert.equal(controller.readConfig().subagentsEnabled, 'model-decides');
     settings['subagents.enabled'] = false;
     assert.equal(controller.readConfig().subagentsEnabled, false);
   } finally { delete settings['subagents.enabled']; }

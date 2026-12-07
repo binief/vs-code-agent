@@ -900,7 +900,11 @@ export class HarnessController {
       stream: c.get('stream'),
       showThinking: c.get('showThinking'),
       textToolMode: c.get('textToolMode'),
-      subagentsEnabled: c.get<boolean>('subagents.enabled') === true,
+      subagentsEnabled: (() => {
+        const raw = c.get<'auto' | 'model-decides' | false | boolean>('subagents.enabled');
+        if (raw === 'auto' || raw === 'model-decides') return raw;
+        return raw === true ? 'auto' : false;
+      })(),
       taskListEnabled: c.get<boolean>('taskList.enabled') === true,
       taskListAutoApprove: c.get<boolean>('taskList.autoApprove') === true,
       decompositionEnabled: c.get<boolean>('decomposition.enabled') === true,

@@ -341,8 +341,12 @@ export interface HarnessConfig {
    * translated into an explicit model-readable text protocol. Adds prompt
    * tokens and is model-dependent; structured mode is the default. */
   textToolMode: boolean;
-  /** Allow explicitly permitted, read-only delegated investigations. */
-  subagentsEnabled: boolean;
+  /**
+   * Subagent mode: `false` disables subagents, `'auto'` starts a read-only
+   * subagent before every parent task, `'model-decides'` exposes `delegate_task`
+   * as a normal tool for the model to choose when to delegate.
+   */
+  subagentsEnabled: 'auto' | 'model-decides' | false;
   /** When true, the `task_list` tool is always available (regardless of agent.md
    * `tools:` declaration) and the model is instructed to maintain a task list
    * for every long-running task. Shown in the panel strip and saved in chat JSON. */
