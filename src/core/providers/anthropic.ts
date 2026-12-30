@@ -49,7 +49,7 @@ export class AnthropicProvider implements Provider {
       messages,
       stream: streaming,
     };
-    if (system) body.system = system;
+    if (system.length > 0) body.system = system;
     if (req.tools.length > 0) {
       body.tools = req.tools.map((t) => ({
         name: t.name,
@@ -287,12 +287,22 @@ export async function readAnthropicStream(
 /**
  * Anthropic wants the system prompt lifted out of the message list, and every
  * tool result for one assistant turn batched into a single following user turn.
+ * System messages become text blocks (not one joined string) so a message the
+ * harness marked `cacheControl` can carry an ephemeral cache breakpoint after
+ * the stable static prefix; later unmarked blocks (volatile context) stay
+ * outside the cached prefix.
  */
-export function toAnthropicMessages(messages: ChatMessage[]): { system: string; messages: unknown[] } {
+export function toAnthropicMessages(messages: ChatMessage[]): {
+  system: Array<Record<string, unknown>>;
+  messages: unknown[];
+} {
   const system = messages
     .filter((m) => m.role === 'system')
-    .map((m) => m.content)
-    .join('\n\n');
+    .map((m) => ({
+      type: 'text',
+      text: m.content,
+      ...(m.cacheControl ? { cache_control: { type: 'ephemeral' } } : {}),
+    }));
 
   const out: Array<{ role: 'user' | 'assistant'; content: unknown }> = [];
   let pendingToolResults: Array<Record<string, unknown>> = [];

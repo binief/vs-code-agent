@@ -55,7 +55,7 @@ test('a separate read-only child passes back only findings, with usage and denie
       if (isChild(req)) {
         childTurns++;
         assert.ok(!JSON.stringify(req.messages).includes('PARENT_PRIVATE_HISTORY'));
-        assert.deepEqual(req.tools.map(t => t.name), ['list_files', 'read_file', 'search_text', 'get_diagnostics']);
+        assert.deepEqual(req.tools.map(t => t.name), ['get_diagnostics', 'list_files', 'read_file', 'search_text']);
         if (childTurns === 1) return { text: '', toolCalls: [
           { id: 'read', name: 'read_file', arguments: '{"path":"secret.txt"}' },
           { id: 'write', name: 'write_file', arguments: '{"path":"secret.txt","content":"modified"}' },

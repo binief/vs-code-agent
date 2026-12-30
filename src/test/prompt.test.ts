@@ -29,7 +29,7 @@ test('the system message is context only — no built-in behavioural prompt', ()
     agentFiles: discoverAgentFiles({ root: tmp, config: DEFAULT_CONFIG.agentFiles }),
   });
 
-  assert.match(prompt, /^# Environment/m, 'the environment comes first');
+  assert.match(prompt, /^# Environment/m, 'the environment section is present (dynamic tail, after the static prefix)');
   assert.match(prompt, /# Workspace/);
   assert.match(prompt, /# Files/);
   assert.match(prompt, /# Tools/);

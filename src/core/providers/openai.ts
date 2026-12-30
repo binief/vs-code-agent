@@ -58,7 +58,12 @@ type OpenAiContent = string | Array<{ type?: string; text?: string }> | null | u
 
 interface OpenAiResponse {
   choices?: OpenAiChoice[];
-  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+    prompt_tokens_details?: { cached_tokens?: number };
+  };
   error?: { message?: string; type?: string };
 }
 
@@ -113,6 +118,9 @@ export class OpenAiCompatibleProvider implements Provider {
     };
     if (NEW_STYLE_TOKEN_LIMIT.test(req.model)) body.max_completion_tokens = req.maxTokens;
     else body.max_tokens = req.maxTokens;
+    // Route by stable conversation prefix so the endpoint's prompt cache can
+    // match equivalent requests; absent on one-shot calls (compaction/refine).
+    if (req.promptCacheKey) body.prompt_cache_key = req.promptCacheKey;
     if (!textMode && req.tools.length > 0) {
       body.tools = req.tools.map((t) => ({
         type: 'function',
@@ -488,10 +496,12 @@ function collectToolCalls(payload: OpenAiToolCallPayload[] | undefined): ToolCal
 
 function normalizeUsage(usage: OpenAiResponse['usage']): Usage | undefined {
   if (!usage) return undefined;
+  const cached = usage.prompt_tokens_details?.cached_tokens;
   return {
     inputTokens: usage.prompt_tokens,
     outputTokens: usage.completion_tokens,
     totalTokens: usage.total_tokens,
+    ...(cached ? { cachedTokens: cached } : {}),
   };
 }
 

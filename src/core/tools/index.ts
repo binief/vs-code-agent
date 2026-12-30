@@ -19,7 +19,7 @@ import {
 import { taskListTool } from './taskList';
 import { taskDecomposeTool } from './taskDecompose';
 import { browserTool, type BrowserToolArgs, type BrowserSnapshot } from './browserTool';
-import type { Tool, ToolSpec } from '../types';
+import { sortToolSpecs, type Tool, type ToolSpec } from '../types';
 
 /**
  * The default tool set. Everything the model can do to the workspace goes
@@ -71,7 +71,10 @@ export class ToolRegistry {
   }
 
   specs(): ToolSpec[] {
-    return [...this.byName.values()].map((t) => ({
+    // Canonical name order: provider serialization and the prompt tool
+    // catalogue must be byte-stable for prompt caching, whatever order tools
+    // (notably MCP servers) were registered in.
+    return sortToolSpecs([...this.byName.values()]).map((t) => ({
       name: t.name,
       description: t.description,
       parameters: t.parameters,

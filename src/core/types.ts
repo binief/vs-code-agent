@@ -49,6 +49,12 @@ export interface ImageAttachment {
 export interface ChatMessage {
   role: Role;
   content: string;
+  /**
+   * System only: mark this message as an Anthropic prompt-cache breakpoint.
+   * Providers without cache breakpoints ignore it (OpenAI-compatible uses
+   * `ChatRequest.promptCacheKey` instead).
+   */
+  cacheControl?: boolean;
   /** user only: images attached to the message, for vision-capable models. */
   images?: ImageAttachment[];
   /** assistant only */
@@ -64,6 +70,16 @@ export interface ToolSpec {
   name: string;
   description: string;
   parameters: JsonSchema;
+}
+
+/**
+ * Tool specs in canonical (name-sorted) order. Used to make a simultaneously
+ * first-exposed batch deterministic: the session then preserves that order
+ * and appends later tools at the end (see `orderToolsForSession` in
+ * agent.ts), and providers serialize tools in the order they are given.
+ */
+export function sortToolSpecs(specs: readonly ToolSpec[]): ToolSpec[] {
+  return [...specs].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
 export interface Usage {
@@ -93,6 +109,13 @@ export interface ChatRequest {
   model: string;
   messages: ChatMessage[];
   tools: ToolSpec[];
+  /**
+   * Stable routing key for provider prompt caching (OpenAI-compatible
+   * `prompt_cache_key`). Must be identical for every step/task of one
+   * conversation and differ between conversations — never per-request random.
+   * Providers without such a parameter (Anthropic, Copilot) ignore it.
+   */
+  promptCacheKey?: string;
   signal?: AbortSignal;
   temperature?: number;
   maxTokens?: number;
