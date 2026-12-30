@@ -6,7 +6,7 @@ import { toPosix } from './paths';
 import { CheckpointStore, type RevertReport } from './checkpoints';
 import { CompactionCancelled, compactHistory, contextBreakdown, contextBreakdownTotal, estimateMessagesTokens, estimateRequestTokens, estimateTokens } from './compaction';
 import { isRetryableProviderError, retryDelayMs } from './providers/errors';
-import { buildSystemPrompt, summarizeDiagnostics } from './prompt';
+import { buildSystemPromptParts, summarizeDiagnostics } from './prompt';
 import type { AgentStage } from './types';
 import {
   CONTINUE_AFTER_TRUNCATION,
@@ -48,6 +48,7 @@ import {
   type ToolSpec,
   type Usage,
   type WorkspaceContext,
+  sortToolSpecs,
 } from './types';
 
 /** Extra input for a single task, beyond the prompt text. */
@@ -176,7 +177,7 @@ export function frameworkStructure(frameworkId?: string | null): string {
 
 /** Include the reserved delegation name for policy parsing, even when disabled. */
 export function withDelegationSpec(specs: readonly ToolSpec[]): ToolSpec[] {
-  return [...specs.filter((spec) => spec.name !== DELEGATE_TOOL.name), DELEGATE_TOOL];
+  return sortToolSpecs([...specs.filter((spec) => spec.name !== DELEGATE_TOOL.name), DELEGATE_TOOL]);
 }
 
 const MAX_THINKING_DISPLAY_CHARS = 12_000;
@@ -212,6 +213,20 @@ export class HarnessSession {
   private cumulativeUsage: Usage = {};
   private inputCalibration = 1;
   private lastSystemPrompt = '';
+  /**
+   * Stable prompt-cache routing key for this conversation (OpenAI-compatible
+   * `prompt_cache_key`). Generated once per session \u2014 identical on every
+   * step/task so equivalent requests hit the same provider cache shard \u2014 and
+   * regenerated only by `reset()`, which starts a new conversation.
+   */
+  private promptCacheKey = randomUUID();
+  /**
+   * Tool-definition order for this conversation, in first-exposed order.
+   * New tools are appended at the end (never inserted mid-array) so the
+   * serialized definitions stay prefix-stable as the tool set evolves;
+   * see `orderToolsForSession`.
+   */
+  private toolOrder: string[] = [];
   /** Most recently resolved task policy; undefined means the estimate is provisional. */
   private lastAllowedTools?: ToolSpec[];
   /** Per-task in-memory task list, exposed to tools via ToolContext.taskList. */
@@ -790,6 +805,8 @@ Guidelines:
     this.cumulativeUsage = {};
     this.inputCalibration = 1;
     this.lastSystemPrompt = '';
+    this.promptCacheKey = randomUUID();
+    this.toolOrder = [];
     this.lastAllowedTools = undefined;
     // Clear the task list so a reset starts fresh.
     this.taskList = undefined;
@@ -823,6 +840,23 @@ Guidelines:
   /** Undo every file change made since the current/last `runTask` started. */
   async revertLastTask(): Promise<RevertReport> {
     return this.checkpoints.revertAll();
+  }
+
+  /**
+   * Session-stable tool ordering for prompt caching and deterministic
+   * serialization: tools keep the order in which this conversation first
+   * exposed them; tools that appear later are appended at the end
+   * (alphabetical within a simultaneously-new batch) rather than inserted
+   * mid-array. Tools the current policy no longer grants are omitted \u2014 a
+   * permission revocation always wins over prefix stability \u2014 but their
+   * position is remembered if they return.
+   */
+  private orderToolsForSession(specs: readonly ToolSpec[]): ToolSpec[] {
+    const byName = new Map(specs.map((spec) => [spec.name, spec]));
+    for (const spec of sortToolSpecs(specs)) {
+      if (!this.toolOrder.includes(spec.name)) this.toolOrder.push(spec.name);
+    }
+    return this.toolOrder.filter((name) => byName.has(name)).map((name) => byName.get(name)!);
   }
 
   private toolsForEstimate(): ToolSpec[] {
@@ -1008,12 +1042,22 @@ Guidelines:
           if (taskDecomposeSpec) toolPolicy.tools.push(taskDecomposeSpec);
         }
       }
+      // Session-stable tool order for the wire and the prompt catalogue:
+      // deterministic per conversation, with newly available tools appended
+      // at the end instead of inserted alphabetically.
+      toolPolicy.tools = this.orderToolsForSession(toolPolicy.tools);
       const allowedToolNames = new Set(toolPolicy.tools.map((tool) => tool.name));
       this.lastAllowedTools = toolPolicy.tools;
       if (toolPolicy.restricted) {
         onEvent({ type: 'notice', level: 'info', message: `Selected agent tool policy: ${toolPolicy.tools.map((tool) => tool.name).join(', ') || 'no tools'}.` });
       }
-      let system = buildSystemPrompt({
+      // Static/dynamic split for prompt caching: the stable tool catalogue and
+      // agent instructions form the cacheable prefix (marked as an Anthropic
+      // breakpoint); volatile facts (timestamp, git state, open editors,
+      // diagnostics) follow as a separate trailing system message so their
+      // per-task churn cannot invalidate the prefix. `system` remains the
+      // combined string for compaction/context estimates.
+      const promptParts = buildSystemPromptParts({
         root: host.workspaceRoot,
         config: this.deps.config,
         tools: toolPolicy.tools,
@@ -1021,20 +1065,32 @@ Guidelines:
         workspace,
         agentFiles: selected,
       });
+      let systemStatic = promptParts.staticText;
 
       // Prepend a strong system instruction when task list enforcement is on.
-      // This must modify `system` itself: it is the exact string sent to the
-      // provider on every step and used for compaction/context estimates.
+      // This must modify the static prefix itself: it is sent to the provider
+      // on every step and used for compaction/context estimates.
       if (this.deps.config.taskListEnabled) {
-        system =
+        systemStatic =
           '# Task list enforcement (required)\n' +
           'For every long-running task (more than one step), you MUST maintain a task list:\n' +
           '1. Create: Call `task_decompose` with a prompt describing the work, or call `task_list` with `action: "add"` to add items manually.\n' +
           '2. Progress: Call `task_list` with `action: "update"` to set `status: "in-progress"` when you begin an item, and `status: "done"` when complete.\n' +
           '3. Review: Call `task_list` with `action: "list"` before finishing to confirm nothing is pending.\n' +
           'Never claim a task is complete unless all its items are marked `done` in the task list.\n\n' +
-          system;
+          systemStatic;
       }
+      const system = promptParts.dynamicText ? `${systemStatic}\n\n${promptParts.dynamicText}` : systemStatic;
+      const systemMessages: ChatMessage[] = [
+        { role: 'system', content: systemStatic, cacheControl: true },
+      ];
+      // Volatile facts (timestamp, git state, open editors, diagnostics) ride
+      // as an ephemeral tail message after the conversation \u2014 never stored in
+      // history \u2014 so their per-task churn cannot invalidate the cached prefix
+      // ahead of it, and stored/original transcripts stay clean.
+      const dynamicTailMessage: ChatMessage | undefined = promptParts.dynamicText
+        ? { role: 'system', content: promptParts.dynamicText }
+        : undefined;
 
       this.lastSystemPrompt = system;
 
@@ -1197,9 +1253,10 @@ Guidelines:
          */
         const buildMessages = (): ChatMessage[] => {
           const list: ChatMessage[] = [
-            { role: 'system', content: system },
+            ...systemMessages,
             ...this.history,
             ...taskMessages,
+            ...(dynamicTailMessage ? [dynamicTailMessage] : []),
           ];
           return repairToolMessages(list);
         };
@@ -1290,6 +1347,7 @@ Guidelines:
                 model: this.deps.config.model,
                 messages,
                 tools: toolsForStep,
+                promptCacheKey: this.promptCacheKey,
                 signal: attemptController.signal,
                 temperature: this.deps.config.temperature,
                 maxTokens: this.deps.config.maxOutputTokens,
@@ -1847,17 +1905,23 @@ ${currentPrompt}`
     onEvent({ type: 'tool-start', id: call.id, name: call.name, args: call.arguments });
 
     const finish = (result: ToolResult): ToolResult => {
+      // Bound what enters conversation history at ingestion, for every tool
+      // (built-ins mostly self-cap; MCP/custom tools may not). The stored
+      // message is capped once, here — never edited afterwards.
+      const capped: ToolResult = result.content.length > MAX_TOOL_RESULT_CHARS
+        ? { ...result, content: capToolResult(result.content) }
+        : result;
       onEvent({
         type: 'tool-end',
         id: call.id,
         name: call.name,
-        ok: result.ok,
-        summary: result.summary ?? (result.ok ? 'ok' : 'failed'),
-        detail: truncate(result.content, 4000),
+        ok: capped.ok,
+        summary: capped.summary ?? (capped.ok ? 'ok' : 'failed'),
+        detail: truncate(capped.content, 4000),
         durationMs: Date.now() - started,
-        relPath: typeof result.meta?.relPath === 'string' ? (result.meta.relPath as string) : undefined,
+        relPath: typeof capped.meta?.relPath === 'string' ? (capped.meta.relPath as string) : undefined,
       });
-      return result;
+      return capped;
     };
 
     if (signal.aborted) return finish({ ok: false, content: CANCELLED_TOOL_RESULT, summary: 'cancelled' });
@@ -2116,6 +2180,19 @@ function mergeUsage(a: Usage, b: Usage): Usage {
 function truncate(text: string, max: number): string {
   if (text.length <= max) return text;
   return `${text.slice(0, max)}\n… [truncated: ${text.length - max} more characters]`;
+}
+
+/**
+ * Hard cap on tool-result text stored in history. Keeps the head (context)
+ * and tail (often where errors/results land) and notes how much was omitted.
+ */
+const MAX_TOOL_RESULT_CHARS = 40_000;
+function capToolResult(text: string): string {
+  if (text.length <= MAX_TOOL_RESULT_CHARS) return text;
+  const head = Math.floor(MAX_TOOL_RESULT_CHARS * 0.75);
+  const tail = MAX_TOOL_RESULT_CHARS - head;
+  const omitted = text.length - MAX_TOOL_RESULT_CHARS;
+  return `${text.slice(0, head)}\n\u2026 [tool output truncated: ${omitted} characters omitted] \u2026\n${text.slice(text.length - tail)}`;
 }
 
 /** True when the provider stopped because the reply ran out of output budget. */

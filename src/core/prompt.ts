@@ -292,34 +292,59 @@ export interface SystemPromptOptions {
   agentFiles?: AgentFilesResult;
 }
 
+export interface SystemPromptParts {
+  /**
+   * Stable prefix: tool catalogue and agent instructions. Only changes when
+   * the tool policy or an instruction file changes, so provider prompt caches
+   * can match it across steps, tasks, and equivalent requests.
+   */
+  staticText: string;
+  /**
+   * Volatile suffix: timestamp, git state, workspace snapshot, open editors,
+   * and diagnostics. Sent as an ephemeral tail message after the conversation
+   * (never stored in history) so per-task churn here cannot invalidate the
+   * cached prefix ahead of it.
+   */
+  dynamicText: string;
+}
+
 /**
- * Build the system message: factual context first, instruction files last.
+ * Build the system prompt in static/dynamic parts: stable tool catalogue and
+ * instruction files first, volatile environment facts last.
  * There is no hard-coded prompt to fall back to when no agent file exists.
  */
-export function buildSystemPrompt(opts: SystemPromptOptions): string {
+export function buildSystemPromptParts(opts: SystemPromptOptions): SystemPromptParts {
   const { root, config, tools, diagnostics, workspace, agentFiles } = opts;
-  const parts: string[] = [];
+  const staticParts: string[] = [];
+  const dynamicParts: string[] = [];
+
+  if (config.context.tools) {
+    staticParts.push(`# Tools\n${toolsSection(config, tools)}`);
+  }
+  staticParts.push(
+    `# Agent instructions\n${agentFiles ? formatAgentInstructions(agentFiles) : 'No agent instruction files were loaded for this task.'}`,
+  );
 
   if (config.context.environment) {
-    parts.push(`# Environment\n${environmentSection(root, config, workspace)}`);
+    dynamicParts.push(`# Environment\n${environmentSection(root, config, workspace)}`);
   }
   if (config.context.workspace) {
-    parts.push(`# Workspace\n${workspaceSnapshot(root)}`);
+    dynamicParts.push(`# Workspace\n${workspaceSnapshot(root)}`);
   }
   if (config.context.files || config.context.diagnostics) {
     const fileLines: string[] = [];
     if (config.context.files) fileLines.push(openEditorsSection(workspace, config));
     if (config.context.diagnostics) fileLines.push(diagnosticsSection(diagnostics));
-    parts.push(`# Files\n${fileLines.join('\n')}`);
+    dynamicParts.push(`# Files\n${fileLines.join('\n')}`);
   }
-  if (config.context.tools) {
-    parts.push(`# Tools\n${toolsSection(config, tools)}`);
-  }
-  parts.push(
-    `# Agent instructions\n${agentFiles ? formatAgentInstructions(agentFiles) : 'No agent instruction files were loaded for this task.'}`,
-  );
 
-  return parts.join('\n\n');
+  return { staticText: staticParts.join('\n\n'), dynamicText: dynamicParts.join('\n\n') };
+}
+
+/** The full system message (`staticText` followed by `dynamicText`). */
+export function buildSystemPrompt(opts: SystemPromptOptions): string {
+  const { staticText, dynamicText } = buildSystemPromptParts(opts);
+  return dynamicText ? `${staticText}\n\n${dynamicText}` : staticText;
 }
 
 export function summarizeDiagnostics(

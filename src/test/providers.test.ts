@@ -59,8 +59,9 @@ test('OpenAI mapping keeps tool calls and tool results linked by id', () => {
 });
 
 test('Anthropic mapping lifts the system prompt and batches tool results', () => {
-  const { system, messages } = toAnthropicMessages(conversation) as { system: string; messages: any[] };
-  assert.equal(system, 'You are the harness.');
+  const mapped = toAnthropicMessages(conversation);
+  const messages = mapped.messages as any[];
+  assert.deepEqual(mapped.system, [{ type: 'text', text: 'You are the harness.' }]);
 
   // user, assistant(tool_use), user(tool_result), assistant(2x tool_use), user(2x tool_result)
   assert.equal(messages.length, 5);

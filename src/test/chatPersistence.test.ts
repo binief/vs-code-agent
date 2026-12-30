@@ -203,7 +203,7 @@ test('restart restores the view, model history, images and usage, and follow-ups
   assert.deepEqual(otherWorkspace.controller.getTranscript(), [], 'a different workspace does not see this chat');
 
   await reopened.controller.run('Follow-up question');
-  const followUp = requests.find((messages) => messages.at(-1)?.role === 'user' && messages.at(-1)?.content === 'Follow-up question');
+  const followUp = requests.find((messages) => [...messages].reverse().find((m) => m.role === 'user')?.content === 'Follow-up question');
   assert.ok(followUp, 'the new task reached the provider');
   assert.ok(followUp.some((m) => m.role === 'user' && m.content === 'Original question' && m.images?.[0].data === PNG));
   assert.ok(followUp.some((m) => m.role === 'tool' && m.content.includes('The source file')));
@@ -221,7 +221,7 @@ test('restart restores the view, model history, images and usage, and follow-ups
   assert.deepEqual(cleared.controller.getTranscript(), [], 'new conversation clears persisted history');
   assert.equal(cleared.controller.getState().cumulativeUsage?.totalTokens, 0);
   await cleared.controller.run('Fresh start');
-  const fresh = requests.find((messages) => messages.at(-1)?.content === 'Fresh start');
+  const fresh = requests.find((messages) => [...messages].reverse().find((m) => m.role === 'user')?.content === 'Fresh start');
   assert.ok(fresh && !fresh.some((m) => m.content === 'Original question'), 'reset also clears model context');
 });
 
@@ -253,7 +253,7 @@ test('export/import round-trips a complete chat, confirms replacement and surviv
   await restoredTarget.controller.whenReady();
   assert.deepEqual(plain(restoredTarget.controller.getTranscript()), plain(source.controller.getTranscript()));
   await restoredTarget.controller.run('Continue imported chat');
-  const followUp = requests.find((messages) => messages.at(-1)?.content === 'Continue imported chat');
+  const followUp = requests.find((messages) => [...messages].reverse().find((m) => m.role === 'user')?.content === 'Continue imported chat');
   assert.ok(followUp?.some((m) => m.role === 'user' && m.content === 'Exported question'));
   assert.ok(followUp?.some((m) => m.role === 'tool'));
   assert.ok(!followUp?.some((m) => m.content === 'Do not replace me without confirmation'));
@@ -579,7 +579,7 @@ test('a restored conversation can be compacted before starting another task', as
   const again = makeController('compact-restored');
   await again.controller.whenReady();
   await again.controller.run('After compaction');
-  const followUp = requests.find((messages) => messages.at(-1)?.content === 'After compaction');
+  const followUp = requests.find((messages) => [...messages].reverse().find((m) => m.role === 'user')?.content === 'After compaction');
   assert.ok(followUp?.some((message) => message.content.includes('Conversation compacted')));
   const followed = parseChatArchive(await fs.promises.readFile(path.join(source.storage, 'current-chat.json'), 'utf8'));
   assert.deepEqual(followed.originalHistory?.slice(0, original.history.length), original.history);
@@ -745,7 +745,7 @@ test('changing folder cancels a stale in-flight write and saves the current chat
     const reopened = makeController('move-during-write');
     await reopened.controller.whenReady();
     await reopened.controller.run('Continue in new folder');
-    const followUp = requests.find((messages) => messages.at(-1)?.content === 'Continue in new folder');
+    const followUp = requests.find((messages) => [...messages].reverse().find((m) => m.role === 'user')?.content === 'Continue in new folder');
     assert.ok(followUp?.some((message) => message.content === 'First question'));
     assert.ok(followUp?.some((message) => message.content === 'Second question'));
     const customBytes = await fs.promises.readFile(files[0], 'utf8');
